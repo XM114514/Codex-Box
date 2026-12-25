@@ -5,21 +5,20 @@ import android.widget.*;
 import android.view.*;
 import android.graphics.Color;
 import android.content.*;
-import android.net.Uri;
-import java.lang.ref.WeakReference;
+
+
 import org.json.JSONObject;
 
 public final class Options {
     private static final int[] WIDTH={640,1280,1920,2560,3840}, FPS={30,60,90,120};
     private static final String[] QUALITY={"360p","720p","1080p","2K · 1440p","4K · 2160p"};
-    static volatile int width=1920,fps=30;
+    static volatile int width=1920,fps=60;
     static volatile String machine="请先连接电脑";
-    private static WeakReference<Activity> owner=new WeakReference<>(null);
-    private static Object card;
+
     static void load(Activity a){
-        owner=new WeakReference<>(a);
+
         SharedPreferences p=a.getSharedPreferences("stream",0);
-        width=p.getInt("width",1920);fps=p.getInt("fps",30);
+        width=p.getInt("width",1920);fps=p.getInt("fps",60);
     }
     static void device(JSONObject info){
         JSONObject h=info.optJSONObject("hardware");if(h==null)h=new JSONObject();
@@ -36,7 +35,17 @@ public final class Options {
         boolean row=parent.getOrientation()==LinearLayout.HORIZONTAL;
         parent.addView(b,new LinearLayout.LayoutParams(row?0:-1,-2,row?1:0));
     }
-    public static void remote(LinearLayout parent,Activity a){tools(a,parent);}
+    public static void remote(LinearLayout parent,Activity a){
+        TextView summary=new TextView(a);
+        summary.setTextSize(14);
+        summary.setLineSpacing(0,1.22f);
+        int pad=(int)(14*a.getResources().getDisplayMetrics().density);
+        summary.setPadding(pad,pad/2,pad,pad/2);
+        summary.setTextIsSelectable(true);
+        Link.status(summary);
+        parent.addView(summary,new LinearLayout.LayoutParams(-1,-2));
+        tools(a,parent);
+    }
     public static void tools(Activity a,LinearLayout parent){
         LinearLayout row=new LinearLayout(a);
         button(row,"画面设置",v->video(a));
@@ -61,22 +70,7 @@ public final class Options {
     }
     public static int width(){return width;}
     public static int fps(){return fps;}
-    public static void reset(Activity a,LinearLayout panel,Object account,boolean demo){
-        if(demo)return;
-        button(panel,"在线使用重置次数 ↗",v->new AlertDialog.Builder(a).setTitle("前往 Codex 用量页面")
-            .setMessage("请核对浏览器登录账号，在官方用量页选择可用重置并确认。只打开页面不会消耗次数。返回后会请求刷新。")
-            .setNegativeButton("取消",null).setPositiveButton("打开用量页",(d,i)->{
-                try{card=account;a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://chatgpt.com/codex/settings/usage")));}
-                catch(Exception e){card=null;Toast.makeText(a,"请用浏览器打开 Codex 用量设置",Toast.LENGTH_LONG).show();}
-            }).show());
-    }
-    public static void resume(Activity a){
-        Object current=card;card=null;
-        if(current==null||owner.get()!=a)return;
-        try{
-            Class<?> base=Class.forName("cn.elaina.codexbox.AccountsActivity");
-            java.lang.reflect.Method m=base.getDeclaredMethod("fetchDetails",current.getClass(),boolean.class);
-            m.setAccessible(true);m.invoke(a,current,true);
-        }catch(Exception e){Toast.makeText(a,"请手动刷新账号用量",Toast.LENGTH_LONG).show();}
+    public static void reset(Activity a,LinearLayout panel,Object card,boolean demo){
+        if(!demo)button(panel,"使用一次重置",v->Redeem.begin(a,card));
     }
 }

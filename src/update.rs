@@ -112,6 +112,15 @@ fn install(r: &Release) -> Result<()> {
     crate::tray::quit_for_update();
     Ok(())
 }
+pub fn auto_check() {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    if last.is_some_and(|t| t.elapsed().as_secs() < 60) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    start(false);
+}
 pub fn start(install_now: bool) {
     let mut s = STATUS.lock().unwrap();
     if s.busy {

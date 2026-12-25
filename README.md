@@ -1,4 +1,4 @@
-# Codex Box · Windows 0.3.0 / Android 1.8.0
+# Codex Box · Windows 0.3.1 / Android 1.8.1
 
 [项目概述与需求进度](https://github.com/XM114514/Codex-Box/blob/main/md/项目概述.md) · [开发同步规则](https://github.com/XM114514/Codex-Box/blob/main/AGENTS.md) · [GitHub 私有仓库](https://github.com/XM114514/Codex-Box)
 
@@ -6,11 +6,11 @@
 
 ## 安装前
 
-- [下载配套的 Windows 和 Android 安装包及校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.3.0)。需要登录有权访问私库的 GitHub 账号。旧版没有自动更新功能，本次请手动安装两端。用本项目同一证书签名的 1.7.0 可以直接覆盖安装。
+- [下载配套的 Windows 和 Android 安装包及校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.3.1)。需要登录有权访问私库的 GitHub 账号。0.3.0 / 1.8.0 已配置私库权限时可在应用内更新，原配对继续有效。更早版本请手动安装两端。1.7.0 和 1.8.0 与本版签名一致时可覆盖安装。
 - 运行 `CodexBox.exe` 需要 Windows 10/11 x64 和 Microsoft Edge WebView2。无需管理员权限。若之前的版本还在托盘，建议先通过它的「退出」菜单关闭，避免同时显示两个托盘入口。
-- 手机安装 `CodexBox-1.8.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 13。请使用这版连接 Windows 0.3.0。
+- 手机安装 `CodexBox-1.8.1.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 14。请使用这版连接 Windows 0.3.1。
 - **请先保护原版数据。** 本机新签名与最初的 1.6.4 不同，Android 无法直接覆盖同包名、不同签名的应用。若需保留原版数据，请先保留原安装并使用原签名密钥重新签包。没有原密钥时，先在旧应用中导出可导出的数据，记录唤醒配置，确认账号可重新登录、可接受其余本地数据丢失后，再卸载原版并安装新版。旧的 `.alpha` 测试包可共存，数据相互独立。本工具不会自动卸载任何应用。[Android 签名说明](https://developer.android.com/studio/publish/app-signing#considerations)
-- 1.8.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
+- 1.8.1 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
 
 ## 连接与控制
 
@@ -27,12 +27,14 @@
 - 首次从 0.2.0 / 1.7.0 升级，请在新电脑端和手机端重新配对一次。在电脑确认长期信任后，这部手机可操作键鼠、查看画面、锁定和关闭电脑。请只授权自己保管的手机。电脑端使用 Windows DPAPI，手机端使用 Android Keystore。切勿发给他人配对码或密钥。
 - 「遥控」中的「设备信息」查看最近连接的系统、型号、CPU、显卡、内存、屏幕和网络信息，不采集用户名。画面设置可选 360p、720p、1080p、2K（1440p）和 4K（2160p），帧率上限为 30、60、90、120。退出控制页再进入生效。画面不放大源屏幕，采用 JPEG，光标随电脑实际指针传输。
 - 手机显示模式中的「隐私屏保」在 Windows 主屏放置遮罩，依赖 Windows 10 2004 及更新系统的[窗口捕获排除能力](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)。本地可按 Ctrl + Alt + F11 退出遮罩，也可在手机点「恢复显示」。仅遮挡主屏，不阻止本地键鼠输入，不保护其他显示器或安全桌面。请先用无敏感内容的窗口试用。锁定电脑需要本机登录解锁，关机请先保存工作。
-- 主页账号「可用重置 → 在线使用重置次数」打开[官方用量页面](https://chatgpt.com/codex/settings/usage)。浏览器账号可能与 App 选中账号不同。请核对后自行确认，返回后请求刷新，受原应用刷新间隔限制。是否可用由官方页面决定，参见[官方说明](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex)。
+- 在主页账号的「可用重置 → 使用一次重置」查询可用次数，核对账号并确认后直接向该账号的用量服务提交一次重置，优先选择最早到期的一次。遇到结果未知时请先刷新核对，避免重复扣次。此接口未公开承诺兼容性，可能因登录权限、额度状态或服务变更失败。
+- 「遥控」显示电脑名、WSS 地址及 Codex 状态。已连接且页面可见时约每 5 秒检查一次 Windows 上是否有 Codex.exe 进程。桌面应用与同名 CLI 都会计入。未连接时显示上次设备，进程状态未知。不会读取对话或执行任务。
+- 新安装默认 1080p、60 FPS。升级会保留已选的画质与帧率。若之前选了 30 FPS，请在「画面设置」改成 60 FPS 再进入控制页。使用 SIMD JPEG 编码和有界流水线，实际帧率包含采集、网络与手机解码开销。
 
 ## 更新与发布
 
-- 两端查询 [GitHub 最新正式版](https://github.com/XM114514/Codex-Box/releases/latest)。PC 使用已登录的 GitHub CLI（gh auth login），状态位于左上角版本按钮，点击更新会下载、校验并重启，原程序保留为同目录 .bak。程序应放在可写文件夹内。
-- 安卓首次在「设置」或「遥控」进入「版本更新」，为当前私库配置一个仅限此仓库、Contents 只读的[细粒度令牌](https://github.com/settings/personal-access-tokens/new)。不要粘贴有写权限的令牌或将令牌发到聊天。保存后启动自动检测，可随时移除。安装前核对下载摘要、包名、版本和签名。首次需要系统允许安装来源，每次安装均需系统确认。
+- 两端查询 [GitHub 最新正式版](https://github.com/XM114514/Codex-Box/releases/latest)。PC 使用已登录的 GitHub CLI（gh auth login），启动、重新打开托盘面板及运行中每 30 分钟自动检查（相隔不足一分钟时合并），状态位于左上角版本按钮，点击更新会下载、校验并重启，原程序保留为同目录 .bak。程序应放在可写文件夹内。
+- 安卓首次在「设置」或「遥控」进入「版本更新」，为当前私库配置一个仅限此仓库、Contents 只读的[细粒度令牌](https://github.com/settings/personal-access-tokens/new)。不要粘贴有写权限的令牌或将令牌发到聊天。保存后启动和返回前台自动检测（一分钟内合并），失败后下次进入会重试，可随时移除。安装前核对下载摘要、包名、版本和签名。首次需要系统允许安装来源，每次安装均需系统确认。
 - 发布前更新两端版本、锁文件、构建路径与说明，提交推送 main 后运行 `./tools/publish.ps1`。脚本在本机从 .work/client.apk 构建签名版，上传到私有草稿并推送版本标签。GitHub Actions 运行 Rust 测试，构建 PC，核对安卓签名和包名，添加 SHA256SUMS.txt 后发布。工作流手动运行普通分支且留空 retry_run 时只构建 PC。签名私钥、原 APK 和令牌不上传。
 - 若标签构建成功且发布失败，在草稿和原 Windows 构建产物仍保留时，运行 `gh workflow run release.yml --ref main -f retry_run=<原标签工作流运行编号>`，将尖括号部分替换为数字。工作流会重新核对标签、提交、草稿和 APK。请勿移动版本标签。
 
@@ -54,10 +56,17 @@
 
 ## 开发与验证
 
-- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.3.0/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
+- 使用 JDK 21 和测试依赖 org.json 20250517 运行离线重置测试。将 jar 放在 .work/deps/json-test.jar 后执行下列命令。测试使用合成响应，不访问真实账号。
+
+```powershell
+javac --release 8 -encoding UTF-8 -cp .work/deps/json-test.jar -d .work/reset-test android/ResetCredits.java tools/CheckReset.java
+java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckReset
+```
+
+- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.3.1/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。服务未接入 Codex 会话或文件传输。
-- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.3.0`。保留 Cargo.lock 和 package-lock.json。
+- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.3.1`。保留 Cargo.lock 和 package-lock.json。
 - 源码包含 PC 源码及基于用户原始 APK 的 Android 扩展与重构建脚本，不含原版完整 Android 工程、原 APK、反编译目录或签名私钥。构建手机端另需 JDK 21、Android SDK 35、build-tools 35.0.0、apktool 2.11.1、Python 3。将 JDK bin 加到 PATH，配置 ANDROID_HOME 和 APKTOOL_JAR。运行 `.\build.ps1 -Apk '原版1.6.4的APK绝对路径'` 生成两端与压缩包。脚本校验输入 APK 和 ZXing 依赖的 SHA-256。
 - 今后同签名更新需要妥善保存本机 `.work/android/alpha.jks` 和 `.work/android/local-password`。这是历史构建文件名。请勿随源码或应用分享这两个文件。新工作区首次构建会生成自己的签名。
-- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png 和 zoom.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.3.0/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。
+- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png 和 zoom.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.3.1/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。

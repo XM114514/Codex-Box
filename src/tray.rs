@@ -138,7 +138,7 @@ pub fn run() -> Result<()> {
     }
     let bus = crate::core::start();
     let menu = Menu::new();
-    let info = MenuItem::new("Codex Box  ·  0.3.0", false, None);
+    let info = MenuItem::new("Codex Box  ·  0.3.1", false, None);
     let revoke = MenuItem::new("停止共享并撤销控制", false, None);
     let open = MenuItem::new("打开管理面板", true, None);
     let toggle = MenuItem::new("暂停连接", true, None);
@@ -243,6 +243,7 @@ pub fn run() -> Result<()> {
         if msg.hwnd.is_null() && (WAKE..=WAKE + 5).contains(&msg.message) {
             match msg.message - WAKE {
                 0 => {
+                    crate::update::auto_check();
                     if child
                         .as_mut()
                         .is_some_and(|c: &mut Child| c.try_wait().is_ok_and(|x| x.is_none()))

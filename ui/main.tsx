@@ -49,7 +49,7 @@ function App(){
  const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
  return <main>
   <header className="flex items-center">
-    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:"0.3.0 · 更新"}</button>
+    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.3.1 · 最新":"0.3.1 · 更新"}</button>
     <div className="grow"/>
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
     <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
@@ -93,7 +93,7 @@ function App(){
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
     <div className="row"><h2>{modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
     {modal==="update"?<>
-      <h3>Codex Box 0.3.0</h3><p>{data.update?.label}</p>
+      <h3>Codex Box 0.3.1</h3><p>{data.update?.label}</p>
       <p>启动时自动检查私有 GitHub Releases。使用本机 GitHub CLI 登录，更新后程序将重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>
       </>:modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>

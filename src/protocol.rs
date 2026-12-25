@@ -32,12 +32,13 @@ pub fn dispatch(phase: &mut Phase, data: &str, net: &Adapter, display: &str) -> 
             }
             *phase = Phase::AwaitAck;
             json!({"userAgent":concat!("codex-box-pc/",env!("CARGO_PKG_VERSION")),"platformFamily":"windows","platformOs":"windows",
-                "codexBox":{"os":"Windows","display":display,"codex":false,
+                "codexBox":{"os":"Windows","display":display,"codex":false,"name":crate::host::computer_name(),"codexRunning":crate::host::codex_running(),
                   "desktop":"jpeg-v1","controls":["keys","normal","privacyScreen","lock","shutdown"],"restoreOnDisconnect":true,"hardware":crate::host::info(),"ipv4":net.ip,"mac":net.mac,
                   "connection":"wss","version":env!("CARGO_PKG_VERSION")}})
         }
         "initialize" => return Some(fault(id, -32600, "Already initialized")),
         _ if *phase != Phase::Online => return Some(fault(id, -32002, "Not initialized")),
+        "box/status" => json!({"codexRunning":crate::host::codex_running()}),
         "box/ping" => json!({"ok":true}),
         "box/network" => json!({"ipv4":net.ip,"mac":net.mac,"prefix":net.prefix}),
         _ => {
@@ -66,8 +67,19 @@ mod tests {
         let first=send(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_box","title":"Codex Box","version":"1.6.4"},"capabilities":{"experimentalApi":true}}}"#).unwrap();
         assert_eq!(first["result"]["codexBox"]["mac"], net.mac);
         assert_eq!(first["result"]["codexBox"]["codex"], false);
-        assert!(first["result"]["codexBox"].get("name").is_none());
+        assert!(
+            !first["result"]["codexBox"]["name"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
         assert!(send(r#"{"method":"initialized"}"#).is_none());
+        let status = send(r#"{"method":"box/status","id":4}"#).unwrap();
+        assert_eq!(status["result"].as_object().unwrap().len(), 1);
+        assert!(
+            status["result"]["codexRunning"].is_boolean()
+                || status["result"]["codexRunning"].is_null()
+        );
         for op in ["box/control", "turn/start", "fs/readFile", "account/read"] {
             assert_eq!(
                 send(&format!(r#"{{"method":"{op}","id":22}}"#)).unwrap()["error"]["code"],

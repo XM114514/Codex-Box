@@ -24,14 +24,17 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.8.0'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.8.1'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
-    assert info['hardware'].get('os')
+    assert info['hardware'].get('os') and info['name'] and not info['codex']
     c.send('{"method":"initialized"}')
     page.get_by_text('手机已连接',exact=True).wait_for()
     assert c.ping().wait(5)
+    c.send('{"id":3,"method":"box/status"}')
+    status=json.loads(c.recv(5))['result']
+    assert set(status)=={'codexRunning'} and isinstance(status['codexRunning'],bool)
     return info
 
 def denied(url,ctx,key,ticket=None):

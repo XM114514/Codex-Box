@@ -1,6 +1,6 @@
 [package]
 name = "codex-box"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 publish = false
 
@@ -9,7 +9,7 @@ name = "CodexBox"
 path = "src/main.rs"
 
 [dependencies]
-jpeg-encoder = "0.6.1"
+jpeg-encoder = { version="0.6.1", features=["simd"] }
 tauri = {version="=2.11.6", features=["wry","custom-protocol"], default-features=false}
 # The checked-in lockfile pairs the menu macros and icon generator with Tauri 2.11.
 tray-icon = { version = "0.21", default-features = false }
@@ -25,7 +25,7 @@ tokio-tungstenite = { version = "0.28", default-features = false, features = ["h
 futures-util = { version = "0.3", features = ["sink"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 windows-sys = { version = "0.61", features = [
- "Win32_System_Shutdown","Win32_Foundation","Win32_Graphics_Gdi","Win32_System_LibraryLoader","Win32_UI_Input_KeyboardAndMouse",
+ "Win32_System_Diagnostics_ToolHelp","Win32_System_Shutdown","Win32_Foundation","Win32_Graphics_Gdi","Win32_System_LibraryLoader","Win32_UI_Input_KeyboardAndMouse",
  "Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_NetworkManagement_IpHelper",
  "Win32_NetworkManagement_Ndis","Win32_Networking_WinSock","Win32_System_Threading",
  "Win32_Security","Win32_Security_Cryptography","Win32_System_SystemInformation",
@@ -39,3 +39,6 @@ tauri-build = "2"
 strip = true
 opt-level = "s"
 panic = "abort"
+
+[profile.release.package.jpeg-encoder]
+opt-level = 3

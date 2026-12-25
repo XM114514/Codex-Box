@@ -46,7 +46,7 @@ fn preference() -> Option<PathBuf> {
 }
 async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<String>) {
     crate::host::warmup();
-    crate::update::start(false);
+    crate::update::auto_check();
     let mut list = adapters();
     let mut selected = list.first().cloned();
     let mut light = preference()
@@ -88,7 +88,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
         );
         let action = tokio::select! {
             r=rx.recv()=>match r{Some(a)=>a,None=>break},
-            _=now.tick()=>{ticks+=1;if ticks%15==0{"probe".to_string()}else{continue}}
+            _=now.tick()=>{ticks+=1;if ticks%1800==0{crate::update::auto_check();} if ticks%15==0{"probe".to_string()}else{continue}}
         };
         match action.as_str() {
             "quit" => break,

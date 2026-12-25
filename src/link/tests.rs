@@ -137,7 +137,7 @@ async fn desktop_requires_live_grant_and_new_ticket() {
         let mut d = request(&server, &code, Some(&ticket)).await?;
         assert!(!server.snapshot().streaming);
         let start = Message::text(
-            r#"{"type":"start","codec":"jpeg","maxWidth":1920,"maxFps":30,"cursor":"client"}"#,
+            r#"{"type":"start","codec":"jpeg","maxWidth":1920,"maxFps":60,"cursor":"server"}"#,
         );
         d.send(start.clone()).await?;
         let frame = d.next().await.unwrap()?.into_data();

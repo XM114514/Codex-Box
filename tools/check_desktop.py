@@ -95,7 +95,7 @@ def test(pw,proc):
         r=call(c,1,'initialize',{'clientInfo':{'name':'codex_box','title':'Codex Box','version':'1.7.0'},'capabilities':{'experimentalApi':True}})
         box=r['result']['codexBox']
         assert box["ipv4"]==ip and box["mac"]==page.locator('.netdata .row b').nth(1).inner_text()
-        assert "name" not in box and box["codex"]==False
+        assert box["name"] and box["codex"]==False
         c.send('{"method":"initialized"}')
         page.get_by_text('手机已连接',exact=True).wait_for()
         assert c.ping().wait(4)

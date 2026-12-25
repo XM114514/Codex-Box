@@ -17,14 +17,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Updater {
     private static final String URL_BASE="https://api.github.com/repos/XM114514/Codex-Box/releases/";
     private static final AtomicBoolean busy=new AtomicBoolean();
-    private static boolean checked=false;
+    private static volatile long last;
+    private static volatile String status="尚未检查";
     static void boot(Activity a){
-        if(!checked){checked=true;check(a,false);}
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(last==0||now-last>=60000)check(a,false);
     }
     static void settings(Activity a){
         boolean linked=!Vault.read(a,"github").isEmpty();
-        new AlertDialog.Builder(a).setTitle("Codex Box 1.8.0")
-          .setMessage(linked?"已启用启动检查。安装前将验证文件摘要、包名与签名。":"私库更新需提供仅限 XM114514/Codex-Box 的细粒度令牌，Contents 只读。令牌由 Android Keystore 保护。")
+        new AlertDialog.Builder(a).setTitle("Codex Box 1.8.1")
+          .setMessage(linked?status+"。已启用启动检查。安装前将验证文件摘要、包名与签名。":"私库更新需提供仅限 XM114514/Codex-Box 的细粒度令牌，Contents 只读。令牌由 Android Keystore 保护。")
           .setPositiveButton(linked?"检查更新":"配置令牌",(d,i)->{if(linked)check(a,true);else configure(a);})
           .setNegativeButton("关闭",null)
           .setNeutralButton(linked?"移除令牌":"创建令牌",(d,i)->{
@@ -76,6 +78,7 @@ public final class Updater {
             try{
                 String key=Vault.read(a,"github");
                 if(key.isEmpty())return;
+                last=android.os.SystemClock.elapsedRealtime();status="正在检查更新";
                 JSONObject release=new JSONObject(new String(get("latest",key,1048576),"UTF-8"));
                 if(release.getBoolean("draft")||release.getBoolean("prerelease"))throw new IOException();
                 JSONArray list=release.getJSONArray("assets");
@@ -85,7 +88,8 @@ public final class Updater {
                     if(!name.matches("CodexBox-[0-9]+\\.[0-9]+\\.[0-9]+\\.apk"))continue;
                     String next=name.substring(9,name.length()-4);
                     String current=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
-                    if(!newer(next,current)){if(manual)toast(a,"已是最新版本");return;}
+                    if(!newer(next,current)){status="已是最新版本";if(manual)toast(a,"已是最新版本");return;}
+                    status="发现新版本 "+next;
                     a.runOnUiThread(()->{
                         if(a.isFinishing()||a.isDestroyed())return;
                         new AlertDialog.Builder(a).setTitle("发现新版本 "+next)
@@ -95,7 +99,7 @@ public final class Updater {
                     return;
                 }
                 throw new IOException();
-            }catch(Exception e){if(manual)toast(a,"无法检查更新，请检查网络和私库只读权限");}
+            }catch(Exception e){last=0;status="检查失败，请检查网络与私库权限";if(manual)toast(a,"无法检查更新，请检查网络和私库只读权限");}
             finally{busy.set(false);}
         },"Release check").start();
     }

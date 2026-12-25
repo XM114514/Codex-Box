@@ -32,9 +32,63 @@ public final class Link implements X509TrustManager {
     private static volatile String desktopTicket="";
     private static volatile String resume="",endpoint="",pinnedKey="",verifiedKey="";
     private static volatile int connectionEpoch;
+    private static WeakReference<Object> live=new WeakReference<>(null);
+    private static String computer="",running="未检测";
+    private static long lastPoll;
+    private static boolean waiting;
+    static void status(TextView view){
+        view.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener(){
+            final Runnable tick=new Runnable(){
+                public void run(){
+                    if(!view.isAttachedToWindow())return;
+                    Object server=live.get();
+                    if(view.isShown()&&view.getWindowVisibility()==0){
+                        boolean online=false;
+                        try{online=server!=null&&(Boolean)server.getClass().getMethod("getReady").invoke(server);}
+                        catch(Exception ignored){}
+                        long now=android.os.SystemClock.elapsedRealtime();
+                        if(online&&!waiting&&(now-lastPoll>=5000||lastPoll==0)){
+                            lastPoll=now;poll(server);
+                        }
+                        SharedPreferences prefs=view.getContext().getSharedPreferences("appearance",0);
+                        String url=online?endpoint:prefs.getString("host","");
+                        String name=online?computer:prefs.getString("lastComputer","");
+                        String label=(online?"设备名称　":"最近设备　")+(name.isEmpty()?"尚未获取":name)
+                            +"\n连接地址　"+(url.isEmpty()?"尚未配对":url)
+                            +"\nCodex　"+(online?running:"未连接电脑");
+                        if(!label.contentEquals(view.getText()))view.setText(label);
+                    }
+                    view.postDelayed(this,1000);
+                }
+            };
+            public void onViewAttachedToWindow(android.view.View v){view.post(tick);}
+            public void onViewDetachedFromWindow(android.view.View v){view.removeCallbacks(tick);}
+        });
+    }
+    static String state(JSONObject obj){
+        return obj==null||obj.isNull("codexRunning")?"状态未知":obj.optBoolean("codexRunning")?"已启动":"未启动";
+    }
+    static void poll(Object server){
+        final int generation=connectionEpoch;
+        waiting=true;
+        try{
+            Class<?> callback=Class.forName("kotlin.jvm.functions.Function2");
+            Object unit=Class.forName("kotlin.Unit").getField("INSTANCE").get(null);
+            Object proxy=java.lang.reflect.Proxy.newProxyInstance(callback.getClassLoader(),new Class<?>[]{callback},(p,m,args)->{
+                if(m.getName().equals("invoke")&&generation==connectionEpoch){
+                    waiting=false;running=state(args[0] instanceof JSONObject?(JSONObject)args[0]:null);
+                }
+                if(m.getName().equals("equals"))return p==args[0];
+                if(m.getName().equals("hashCode"))return System.identityHashCode(p);
+                if(m.getName().equals("toString"))return "Status";
+                return unit;
+            });
+            server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,"box/status",new JSONObject(),proxy);
+        }catch(Exception e){waiting=false;running="状态未知";}
+    }
     public static void start(Activity a,Object server) {
         screen=new WeakReference<>(a);
-        Options.load(a);Updater.boot(a);Options.resume(a);
+        live=new WeakReference<>(server);Options.load(a);Updater.boot(a);
         try{
             if((Boolean)server.getClass().getMethod("getConfigured").invoke(server))return;
             String saved=Vault.read(a,"pair");if(saved.isEmpty())return;
@@ -282,6 +336,17 @@ public final class Link implements X509TrustManager {
         connectionEpoch++;
         desktopTicket=info.optString("desktopTicket","");
         Options.device(info);
+        waiting=false;running=state(info);lastPoll=0;
+        computer=info.optString("name","").trim();
+        if(computer.isEmpty())computer=info.optString("ipv4",target);
+        Activity owner=screen.get();
+        if(owner!=null&&!endpoint.isEmpty()&&!trusted.isEmpty()){
+            owner.getSharedPreferences("appearance",0).edit().putString("host",endpoint).putString("lastComputer",computer).apply();
+            try{
+                java.lang.reflect.Field field=Class.forName("cn.elaina.codexbox.ConsoleActivity").getDeclaredField("machine");
+                field.setAccessible(true);field.set(owner,computer);
+            }catch(Exception ignored){}
+        }
         String next=info.optString("resumeToken","");
         if(next.matches("[a-f0-9]{64}"))resume=next;
         if(!resume.isEmpty()&&!verifiedKey.isEmpty()&&!trusted.isEmpty()){

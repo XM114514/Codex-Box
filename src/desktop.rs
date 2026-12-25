@@ -82,7 +82,7 @@ fn jpeg(data: &[u8], w: i32, h: i32) -> Result<Vec<u8>> {
 }
 
 #[cfg(not(test))]
-fn capture(limit: u32) -> Result<Vec<u8>> {
+fn capture(limit: u32) -> Result<RawFrame> {
     // GDI handles must stay on their creating thread. Copy the pixels before releasing them.
     unsafe {
         let sw = GetSystemMetrics(SM_CXSCREEN);
@@ -97,7 +97,8 @@ fn capture(limit: u32) -> Result<Vec<u8>> {
 
 // Keep the caller's source DC alive throughout the copy. Neither the test nor
 // production code stores screen data after the corresponding JPEG is delivered.
-fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<Vec<u8>> {
+type RawFrame = (Vec<u8>, i32, i32);
+fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<RawFrame> {
     unsafe {
         let (w, h) = dimensions(sw, sh, limit)?;
         let mut info = BITMAPINFO::default();
@@ -115,9 +116,13 @@ fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<Vec<u8>> {
         let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
         let rgb = if !mem.is_null() && !bmp.is_null() && !pixels.is_null() {
             let old = SelectObject(mem, bmp);
-            SetStretchBltMode(mem, HALFTONE);
             let ok = !old.is_null()
-                && StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT) != 0
+                && (if w == sw && h == sh {
+                    BitBlt(mem, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT)
+                } else {
+                    SetStretchBltMode(mem, COLORONCOLOR);
+                    StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT)
+                }) != 0
                 && GdiFlush() != 0;
             #[cfg(not(test))]
             if ok {
@@ -143,11 +148,11 @@ fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<Vec<u8>> {
         let Some(data) = rgb else {
             bail!("Screen unavailable")
         };
-        jpeg(&data, w, h)
+        Ok((data, w, h))
     }
 }
 #[cfg(test)]
-fn capture(limit: u32) -> Result<Vec<u8>> {
+fn capture(limit: u32) -> Result<RawFrame> {
     // Exercise the same DIB/StretchBlt/JPEG path with a private in-memory test card.
     unsafe {
         let dc = CreateCompatibleDC(null_mut());
@@ -174,13 +179,13 @@ fn capture(limit: u32) -> Result<Vec<u8>> {
     }
 }
 
-// Only one capture may be outstanding. A slow client cannot accumulate a queue of stale frames.
+// GDI stays on one thread. Only the owned pixels cross to the bounded encoder pipeline.
 pub struct Frames {
-    request: mpsc::Sender<oneshot::Sender<Result<Vec<u8>>>>,
+    request: mpsc::Sender<oneshot::Sender<Result<RawFrame>>>,
 }
 impl Frames {
     pub fn start(limit: u32) -> Result<Self> {
-        let (request, mut rx) = mpsc::channel::<oneshot::Sender<Result<Vec<u8>>>>(1);
+        let (request, mut rx) = mpsc::channel::<oneshot::Sender<Result<RawFrame>>>(1);
         std::thread::Builder::new()
             .name("Box capture".into())
             .spawn(move || {
@@ -198,7 +203,8 @@ impl Frames {
             .send(tx)
             .await
             .map_err(|_| anyhow::anyhow!("No capture worker"))?;
-        timeout(Duration::from_secs(4), rx).await??
+        let (data, w, h) = timeout(Duration::from_secs(4), rx).await???;
+        tokio::task::spawn_blocking(move || jpeg(&data, w, h)).await?
     }
 }
 
@@ -470,7 +476,8 @@ mod tests {
     }
     #[test]
     fn offscreen_gdi_to_jpeg() {
-        let data = capture(320).unwrap();
+        let (pixels, w, h) = capture(320).unwrap();
+        let data = jpeg(&pixels, w, h).unwrap();
         assert_eq!(&data[..2], &[0xff, 0xd8]);
         let at = data.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
         assert_eq!(&data[at + 5..at + 9], &[0, 180, 1, 64]);

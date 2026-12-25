@@ -431,9 +431,17 @@ async fn stream_desktop(
     let send = async {
         let mut pace = interval(Duration::from_micros(1_000_000 / fps));
         pace.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        // Serialize acquisition, overlap encoding with the next capture and socket write.
+        // Keep order and backpressure, and avoid multiple 32 MiB raw frames at 4K.
+        let depth = if width <= 1920 && fps >= 50 { 2 } else { 1 };
+        let ticks = futures_util::stream::unfold(pace, |mut clock| async move {
+            clock.tick().await;
+            Some(((), clock))
+        });
+        let pending = ticks.map(|_| frames.next()).buffered(depth);
+        futures_util::pin_mut!(pending);
         while permitted() {
-            pace.tick().await;
-            let jpeg = frames.next().await?;
+            let jpeg = pending.next().await.context("Capture stopped")??;
             if !permitted() {
                 break;
             }
