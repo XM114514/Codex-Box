@@ -1,0 +1,109 @@
+import React, {useEffect,useState} from "react"
+import {createRoot} from "react-dom/client"
+import {invoke} from "@tauri-apps/api/core"
+import * as Switch from "@radix-ui/react-switch"
+import {Power,Copy,Check,Monitor,ScanLine,RefreshCw,RotateCw,ShieldCheck,ChevronDown,Info,X,Smartphone,ArrowRight,Sun,Moon,Unplug,Wifi,Network,LockKeyhole} from "lucide-react"
+import {QRCodeSVG} from "qrcode.react"
+import {Minimize2,MonitorSmartphone,Expand} from "lucide-react"
+import {Devices} from "./Devices"
+import logo from "../icons/icon.png"
+import "./style.css"
+
+type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
+type Status={light:boolean;selected?:Adapter;adapters:Adapter[];link:{
+ fingerprint:string;connectionId:string;desktopAllowed:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
+ note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
+}}
+type Popup="qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
+function command(action:string){return invoke("control",{action})}
+function clock(n:number){return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,"0")).join(":")}
+function CopyButton({text}:{text:string}){
+ const [ok,set]=useState(false)
+ return <button title="复制" className="icon" onClick={async()=>{try{await navigator.clipboard.writeText(text);set(true);setTimeout(()=>set(false),1400)}catch{window.prompt("复制以下内容",text)}}}>{ok?<Check size={16}/>:<Copy size={15}/>}</button>
+}
+function App(){
+ const [data,set]=useState<Status>()
+ const [modal,popup]=useState<Popup>(null)
+ const [dark,theme]=useState(localStorage.theme==="dark")
+ const [fail,err]=useState(false)
+ const [spin,refresh]=useState(false)
+ useEffect(()=>{
+  let ended=false
+  const update=async()=>{try{const s=await invoke<string>("status");if(!ended && s){set(JSON.parse(s));err(false)}}catch{if(!ended)err(true)}}
+  update();const timer=setInterval(update,500)
+  return ()=>{ended=true;clearInterval(timer)}
+ },[])
+ useEffect(()=>{document.documentElement.classList.toggle("dark",dark);localStorage.theme=dark?"dark":"light"},[dark])
+ useEffect(()=>{const f=(e:KeyboardEvent)=>{if(e.key==="Escape")popup(null)};addEventListener("keydown",f);return()=>removeEventListener("keydown",f)},[])
+ useEffect(()=>{
+   if(modal==="qr" && !data?.link.code)popup(null)
+   if(modal?.startsWith("desktop-on ")&&(!data?.link.online||modal!=="desktop-on "+data.link.connectionId))popup(null)
+ },[modal,data])
+ if(fail||!data)return <div className="loading"><img src={logo} width={42}/>{fail?"连接服务未响应，请从托盘重新打开":"正在读取本机网络…"}</div>
+ const {selected:n,link:l}=data
+ const running=l.running, paired=!!l.bound, expired=running&&!paired&&!l.code
+ const url=running&&l.code?new URL(l.address):null
+ const payload=url&&l.fingerprint?["CBX1",url.hostname,url.port,l.code,l.fingerprint].join("|"):""
+ const confirm=(action:Exclude<Popup,null>)=>paired&&action!=="help"?popup(action):command(action)
+ const headline=l.error?"连接服务不可用":!running?"连接已暂停":l.streaming?"正在共享电脑屏幕":l.online?"手机已连接":paired?"等待手机重连":expired?"连接口令已过期":"等待手机连接"
+ const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
+ return <main>
+  <header className="flex items-center">
+    <img width="33" src={logo}/><b className="brand">Codex Box</b><span className="version">0.2.0</span>
+    <div className="grow"/>
+    <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
+    <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
+    <i className="divider"/><button title="切换外观" className="icon" onClick={()=>theme(!dark)}>{dark?<Sun/>:<Moon/>}</button>
+    <button className="icon" title="连接帮助" onClick={()=>popup("help")}><Info/></button>
+  </header>
+  <section className={'hero '+(running?"":"off")}>
+    <div className="heroText">
+      <div className={'state '+(running?"ready":"")}><i/>{l.streaming?"远程控制中":running?"服务运行中":"服务未运行"}</div>
+      <h1>{headline}</h1><p>{desc}</p>
+      <button className={'btn '+(running?"soft":"primary")} disabled={!n} onClick={()=>confirm("toggle")}><Power size={15}/>{running?"暂停服务":"开启服务"}</button>
+      {l.online&&<button className={"btn ml-3 "+(l.desktopAllowed?"stop":"primary")} onClick={()=>l.desktopAllowed?command("desktop-off"):popup(`desktop-on ${l.connectionId}`)}><MonitorSmartphone size={16}/>{l.desktopAllowed?"停止并撤销控制":"允许电脑控制"}</button>}
+    </div><Devices online={l.online}/>
+  </section>
+  <div className="cols">
+    <article>
+      <div className="row"><h2><Smartphone/> {paired?"已配对设备":"连接手机"}</h2>{running&&<button className="link" onClick={()=>confirm("renew")}>{paired?<Unplug size={15}/>:<RotateCw size={14}/>}{paired?"解除配对":"刷新口令"}</button>}</div>
+      {paired?<><div className="session"><div className="phone"><Smartphone size={25}/></div><div><b>Android</b><p className="mono">{l.bound}</p></div><span className={'pill '+(l.online?"green":"")}>{l.online?"在线":"离线"}</span></div>
+      <div className="row stats"><div>心跳确认<strong>{l.checks} 次</strong></div><div>往返延迟<strong>{l.latency==null?"—":l.latency+" ms"}</strong></div><div>本次连接<strong>{l.online?clock(l.uptime):"—"}</strong></div></div>
+      <div className="sessionInfo">{!l.online?"重连后需重新允许电脑控制。":l.streaming?"手机可操作主屏幕。可从托盘随时停止共享。":l.desktopAllowed?"已授权，请在手机「遥控」中打开「电脑控制」。":"仅已配对。允许电脑控制后，手机可查看屏幕并操作键鼠。"}</div></>:
+      <div className="pair">
+       {payload&&<button className="qr" onClick={()=>popup("qr")} title="放大配对二维码"><QRCodeSVG value={payload} size={164} level="M" marginSize={4} fgColor="#101929"/><Expand size={14}/></button>}
+       <div className="manual">
+        <div className="scanTitle"><ScanLine size={16}/>{payload?"扫码配对":expired?"口令已过期":"等待开启服务"}</div>
+        <p>{payload?"手机打开「遥控」→「连接电脑」，选择「扫码配对」。":expired?"点击刷新口令，生成新的二维码。":"开启服务后显示二维码和口令。"}</p>
+        {l.code&&<><div className="row field"><span>或输入口令</span><small>{clock(l.seconds)} 后过期</small></div>
+        <div className="digits select-text">{[...l.code].map((x,i)=><span key={i}>{x}</span>)}</div></>}
+       </div>
+      </div>}
+      <div className="cert"><ShieldCheck size={16}/><span>证书指纹</span><b className="mono select-text">{l.pin||"—"}</b></div>
+    </article>
+    <article>
+      <div className="row"><h2><Monitor/> 本机网络</h2><button className="icon" title="刷新网卡" onClick={()=>{command("refresh");refresh(true);setTimeout(()=>refresh(false),700)}}><RefreshCw className={spin?"animate-spin":""} size={16}/></button></div>
+      <div className="adapter">{n?.kind==="Wi-Fi"?<Wifi size={18}/>:<Network size={18}/>}<div className="grow min-w-0"><b>{n?.name||"暂无网络"}</b><p className="truncate">{n?.label||"检查网线或 Wi-Fi"}</p></div>{data.adapters.length>1&&<><ChevronDown size={16}/><select aria-label="选择网卡" value={n?.ip??""} onChange={e=>confirm(("nic "+e.target.value) as `nic ${string}`)}>{data.adapters.map(x=><option key={x.ip} value={x.ip}>{x.name} · {x.ip}</option>)}</select></>}</div>
+      <div className="netdata">
+      {[["连接地址",l.address],["MAC 地址",n?.mac],["局域网发现",!running?"已暂停":l.discovering?"已开启":"请手动输入地址"]].map(([k,v],i)=><div className="row" key={k}><span>{k}</span><b className={(i<2?"mono select-text ":"")+(i===2&&l.discovering?"good":"")}>{v||"—"}</b>{i<2&&v&&<CopyButton text={v}/>}</div>)}
+      </div>
+    </article>
+  </div>
+  <footer className="flex items-center"><LockKeyhole size={14}/><span className="truncate">{l.note||"仅限本地网络"}</span><div className="grow"/><button className="link" onClick={()=>popup("help")}>连接帮助 <ArrowRight size={14}/></button></footer>
+  {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
+    <div className="row"><h2>{modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
+    {modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>
+      <p>手机 {l.bound} 将能查看主屏幕、使用鼠标和键盘，直到本次连接断开。你可以随时从这里或系统托盘撤销权限。</p>
+      <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>允许本次控制</button></div></>:modal==="help"?<>
+      <h3>手机搜不到电脑</h3><p>使用 Codex Box 1.7.0 安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
+      <div className="adapter mono select-text">{l.address||"请先开启服务"}{l.address&&<CopyButton text={l.address}/>}</div>
+      <h3>输入地址后仍无法连接</h3><p>检查路由器的设备隔离和 Windows 防火墙。查看上方地址末尾的端口（48521 或 48522），连接使用 TCP，搜索使用同端口 UDP。只在可信局域网放行本应用。</p>
+      <h3>连接口令和指纹</h3><p>扫码会自动校验证书。手动连接请输入 8 位口令，确认四组指纹一致。请勿分享配对二维码。</p>
+      <h3>电脑控制</h3><p>先在电脑允许本次控制，再进入手机的「电脑控制」。若已提示未授权，请退出控制页后再进入。主连接断开后会撤销权限。</p>
+      <h3>轻量模式</h3><p>开启时会立即收起面板并释放界面进程，最小化或关闭时也会释放。连接仍然保留，单击托盘图标即可重新打开。</p>
+      </>:<><p>远程控制会立即停止。下次连接请重新扫码，或输入新口令并核对指纹。</p>
+      <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>确认断开</button></div></>}
+  </div></div>}
+ </main>
+}
+createRoot(document.getElementById("root")!).render(<App/>)

@@ -1,0 +1,25 @@
+#![windows_subsystem = "windows"]
+mod adapters;
+mod core;
+mod desktop;
+mod link;
+mod panel;
+mod protocol;
+mod tray;
+
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--panel") {
+        if let Err(e) = panel::run() {
+            tray::alert(&format!("无法打开管理面板。请检查 WebView2。\n{e}"))
+        }
+    } else {
+        unsafe {
+            windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+                windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            );
+        }
+        if let Err(e) = tray::run() {
+            tray::alert(&e.to_string())
+        }
+    }
+}

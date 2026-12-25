@@ -1,0 +1,193 @@
+use super::*;
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{ClientConfig, RootCertStore, pki_types::ServerName},
+};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Error, client::IntoClientRequest},
+};
+type Client = WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+
+async fn connect(server: &Service, secret: &str) -> Result<Client> {
+    request(server, secret, None).await
+}
+async fn request(server: &Service, secret: &str, ticket: Option<&str>) -> Result<Client> {
+    let mut trust = RootCertStore::empty();
+    trust.add(server.der.clone())?;
+    let cfg = ClientConfig::builder_with_provider(
+        tokio_rustls::rustls::crypto::ring::default_provider().into(),
+    )
+    .with_safe_default_protocol_versions()?
+    .with_root_certificates(trust)
+    .with_no_client_auth();
+    let addr = server
+        .info
+        .address
+        .trim_start_matches("wss://")
+        .parse::<SocketAddr>()?;
+    let tcp = TcpStream::connect(addr).await?;
+    let socket = TlsConnector::from(Arc::new(cfg))
+        .connect(ServerName::from(addr.ip()), tcp)
+        .await?;
+    let mut req = format!(
+        "{}{}",
+        server.info.address,
+        if ticket.is_some() {
+            "/box/v1/desktop"
+        } else {
+            ""
+        }
+    )
+    .into_client_request()?;
+    if let Some(t) = ticket {
+        req.headers_mut().insert("X-Box-Desktop", t.parse()?);
+    }
+    req.headers_mut()
+        .insert("Authorization", format!("Bearer {secret}").parse()?);
+    Ok(client_async(req, socket).await?.0)
+}
+async fn init(client: &mut Client) -> Result<String> {
+    client.send(Message::text(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_box","title":"Codex Box","version":"1.6.4"},"capabilities":{"experimentalApi":true}}}"#)).await?;
+    let resp: serde_json::Value = serde_json::from_str(client.next().await.unwrap()?.to_text()?)?;
+    assert_eq!(resp["result"]["codexBox"]["os"], "Windows");
+    client
+        .send(Message::text(r#"{"method":"initialized"}"#))
+        .await?;
+    assert!(client.next().await.unwrap()?.is_ping());
+    client.flush().await?;
+    client.send(Message::Ping(b"abc".to_vec().into())).await?;
+    assert_eq!(
+        client.next().await.unwrap()?,
+        Message::Pong(b"abc".to_vec().into())
+    );
+    let box_info = &resp["result"]["codexBox"];
+    assert_eq!(box_info["desktop"], "jpeg-v1");
+    assert_eq!(box_info["controls"][0], "keys");
+    let ticket = box_info["desktopTicket"].as_str().unwrap();
+    assert_eq!(ticket.len(), 32);
+    Ok(ticket.to_string())
+}
+
+#[tokio::test]
+async fn tls_discovery_reconnect_and_revoke() {
+    timeout(Duration::from_secs(12), async {
+        let mut n = crate::adapters::sample();
+        n.ip = Ipv4Addr::LOCALHOST;
+        let server = Service::start(n.clone(), 0).await?;
+        let original = server.snapshot();
+        let addr = original
+            .address
+            .trim_start_matches("wss://")
+            .parse::<SocketAddr>()?;
+        let udp = UdpSocket::bind((n.ip, 0)).await?;
+        udp.send_to(b"CODEXBOX/1 FIND 0123456789abcdef", addr)
+            .await?;
+        let mut buf = [0; 80];
+        let used = udp.recv(&mut buf).await?;
+        assert_eq!(&buf[..used], b"CODEXBOX/1 HERE 0123456789abcdef");
+        let e = connect(&server, "bad").await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<Error>(),Some(Error::Http(r)) if r.status()==401));
+        let mut c = connect(&server, &original.code).await?;
+        assert!(!server.snapshot().online);
+        init(&mut c).await?;
+        assert!(server.snapshot().online);
+        assert_eq!(server.snapshot().checks, 1);
+        assert_eq!(server.snapshot().code, "");
+        drop(c);
+        while server.snapshot().online {
+            tokio::task::yield_now().await;
+        }
+        let mut c = connect(&server, &original.code).await?;
+        init(&mut c).await?;
+        assert_eq!(server.snapshot().checks, 2);
+        server.shutdown().await;
+        assert!(!matches!(c.next().await, Some(Ok(Message::Text(_)))));
+        let replacement = Service::start(n, addr.port()).await?;
+        assert_ne!(replacement.info.pin, original.pin);
+        if replacement.snapshot().code != original.code {
+            assert!(connect(&replacement, &original.code).await.is_err());
+        }
+        replacement.shutdown().await;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn desktop_requires_live_grant_and_new_ticket() {
+    timeout(Duration::from_secs(10), async {
+        let mut n = crate::adapters::sample();
+        n.ip = Ipv4Addr::LOCALHOST;
+        let server = Service::start(n, 0).await?;
+        let code = server.snapshot().code;
+        let mut c = connect(&server, &code).await?;
+        let ticket = init(&mut c).await?;
+        assert!(!serde_json::to_string(&server.snapshot())?.contains(&ticket));
+        let id: u64 = server.snapshot().connection_id.parse()?;
+        server.set_desktop(Some(id.wrapping_add(1)));
+        assert!(!server.snapshot().desktop_allowed);
+        let e = request(&server, &code, Some(&ticket)).await.unwrap_err();
+        assert!(matches!(e.downcast_ref::<Error>(),Some(Error::Http(r)) if r.status()==403));
+        server.set_desktop(Some(id));
+        assert!(request(&server, &code, Some("wrong")).await.is_err());
+        assert!(request(&server, "bad", Some(&ticket)).await.is_err());
+        let mut d = request(&server, &code, Some(&ticket)).await?;
+        assert!(!server.snapshot().streaming);
+        let start = Message::text(
+            r#"{"type":"start","codec":"jpeg","maxWidth":1920,"maxFps":30,"cursor":"client"}"#,
+        );
+        d.send(start.clone()).await?;
+        let frame = d.next().await.unwrap()?.into_data();
+        assert!(frame.starts_with(&[0xff, 0xd8]) && frame.ends_with(&[0xff, 0xd9]));
+        assert!(server.snapshot().streaming);
+        assert!(request(&server, &code, Some(&ticket)).await.is_err());
+        d.send(Message::text(
+            r#"{"type":"move","x":0.25,"y":0.75,"seq":1}"#,
+        ))
+        .await?;
+        d.send(Message::Ping(b"test".to_vec().into())).await?;
+        while !d.next().await.unwrap()?.is_pong() {}
+        server.set_desktop(None);
+        while let Some(Ok(msg)) = d.next().await {
+            if msg.is_text() {
+                assert!(msg.to_text()?.contains("denied"));
+                break;
+            }
+        }
+        assert!(!server.snapshot().streaming && !server.snapshot().desktop_allowed);
+        assert!(request(&server, &code, Some(&ticket)).await.is_err());
+        server.set_desktop(Some(id));
+        let mut d = request(&server, &code, Some(&ticket)).await?;
+        d.send(start).await?;
+        assert!(d.next().await.unwrap()?.is_binary());
+        drop(c);
+        while server.snapshot().online {
+            tokio::task::yield_now().await;
+        }
+        assert!(!server.snapshot().desktop_allowed && !server.snapshot().streaming);
+        let mut c2 = connect(&server, &code).await?;
+        assert_ne!(init(&mut c2).await?, ticket);
+        server.set_desktop(Some(id));
+        assert!(!server.snapshot().desktop_allowed);
+        server.set_desktop(Some(server.snapshot().connection_id.parse()?));
+        assert!(request(&server, &code, Some(&ticket)).await.is_err());
+        server.shutdown().await;
+        Ok::<(), anyhow::Error>(())
+    })
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+#[test]
+fn inspect_real_adapter() {
+    let adapters = crate::adapters::adapters();
+    println!("Local candidates {adapters:?}");
+    for a in adapters {
+        assert!(a.contains(a.ip));
+        assert_eq!(a.mac.len(), 17);
+    }
+}

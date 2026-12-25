@@ -1,0 +1,254 @@
+package box.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.lang.ref.WeakReference;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.*;
+import org.json.JSONObject;
+
+/** Restricted to the Box transport. Does not change the platform or account HTTP clients. */
+public final class Link implements X509TrustManager {
+    private static final Handler ui = new Handler(Looper.getMainLooper());
+    private static volatile WeakReference<Activity> screen = new WeakReference<>(null);
+    private static volatile String target = "";
+    private static volatile String trusted = "";
+    private static volatile String desktopTicket="";
+    private static volatile String scannedPin = "";
+    private static WeakReference<EditText> addressField=new WeakReference<>(null);
+    private static WeakReference<EditText> codeField=new WeakReference<>(null);
+    private static WeakReference<android.view.View> submit=new WeakReference<>(null);
+    private static int epoch;
+    private static String offered = "";
+    private static final int PORT = 48521;
+
+    public static void secure(Object builder) {
+        try {
+            Link verifier = new Link();
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, new TrustManager[]{verifier}, null);
+            // Use the original OkHttp builder, including its hostname verifier and reconnect policy.
+            builder.getClass().getMethod("sslSocketFactory", SSLSocketFactory.class, X509TrustManager.class)
+                .invoke(builder, context.getSocketFactory(), verifier);
+        } catch (Exception ex) { throw new IllegalStateException("Box TLS", ex); }
+    }
+
+    public static void before(String url, String code) {
+        URI uri=URI.create(url);
+        String ip=uri.getHost();
+        if(!PairCode.local(ip) || !"wss".equals(uri.getScheme()) ||
+           (uri.getPort()!=PORT && uri.getPort()!=PORT+1) || !code.matches("[0-9]{8}") ||
+           (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))) throw new IllegalArgumentException();
+        target = ip;
+        desktopTicket="";
+        trusted = scannedPin.startsWith(ip + "/") ? scannedPin : "";
+        scannedPin = "";
+    }
+
+    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+    public void checkClientTrusted(X509Certificate[] c,String auth) throws CertificateException {
+        throw new CertificateException("No client certificates");
+    }
+    public void checkServerTrusted(X509Certificate[] chain, String auth) throws CertificateException {
+        final String ip = target;
+        if (chain == null || chain.length != 1 || ip.isEmpty()) throw new CertificateException("Box leaf required");
+        X509Certificate leaf = chain[0];
+        try {
+            leaf.checkValidity();
+            leaf.verify(leaf.getPublicKey());
+            if (leaf.getBasicConstraints() >= 0) throw new CertificateException("Not an end entity");
+            Collection<List<?>> names = leaf.getSubjectAlternativeNames();
+            if (names == null || names.size()!=1 || !names.contains(Arrays.asList(7, ip)))
+                throw new CertificateException("Address mismatch");
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(leaf.getEncoded());
+            StringBuilder hex = new StringBuilder();
+            for (byte b: digest) hex.append(String.format(Locale.ROOT,"%02X",b & 255));
+            String pin = ip + "/" + hex;
+            String prior = trusted;
+            if (!prior.isEmpty()) {
+                if (!pin.equals(prior)) throw new CertificateException("Certificate changed");
+                return;
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) throw new CertificateException("TLS on UI thread");
+            String code = hex.substring(0,16).replaceAll("(.{4})(?!$)","$1  ");
+            if (!verifyWithUser(ip, code) || !target.equals(ip)) throw new CertificateException("Not confirmed");
+            trusted = pin;
+        } catch (Exception e) { throw new CertificateException("Box identity not confirmed",e); }
+    }
+
+    private static boolean verifyWithUser(String ip, String code) throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicBoolean ok = new AtomicBoolean(false);
+        ui.post(() -> {
+            Activity activity = screen.get();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed() || !target.equals(ip)) {
+                done.countDown(); return;
+            }
+            AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle("核对电脑证书")
+                .setMessage(ip + "\n\n" + code + "\n\n请逐组对照电脑上的证书指纹。全部一致后才会发送口令。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("一致，连接",(d,w) -> ok.set(true))
+                .setOnDismissListener(d -> done.countDown()).show();
+            ui.postDelayed(() -> { if (dialog.isShowing()) dialog.dismiss(); }, 40000);
+        });
+        return done.await(42,TimeUnit.SECONDS) && ok.get();
+    }
+
+    public static void attach(Activity a, LinearLayout panel, EditText host, EditText token) {
+        screen = new WeakReference<>(a);
+        addressField=new WeakReference<>(host);
+        codeField=new WeakReference<>(token);
+        epoch++;
+        token.setHint("电脑上的 8 位连接口令");
+        token.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        host.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        token.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+        token.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        TextView find = new TextView(a);
+        find.setTextColor(Color.rgb(48,132,245));
+        find.setTextSize(15);
+        int dp = (int)(a.getResources().getDisplayMetrics().density*12);
+        find.setPadding(dp,dp,dp,dp);
+        find.setText("搜索电脑");
+        TextView scan=new TextView(a);
+        scan.setText("扫码配对");
+        scan.setTextSize(15);
+        scan.setGravity(android.view.Gravity.CENTER);
+        scan.setTextColor(Color.WHITE);
+        scan.setPadding(dp,dp,dp,dp);
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Color.rgb(40,115,248));
+        bg.setCornerRadius(dp);
+        scan.setBackground(bg);
+        scan.setOnClickListener(v -> {
+            epoch++;
+            find.setEnabled(true);
+            find.setText("搜索电脑");
+            a.startActivityForResult(new android.content.Intent(a, ScanActivity.class),8492);
+        });
+        find.setGravity(android.view.Gravity.CENTER);
+        find.setOnClickListener(v -> {
+            find.setEnabled(false);
+            find.setText("正在搜索…");
+            final int generation=++epoch;
+            String old = host.getText().toString();
+            new Thread(() -> {
+                List<String> ips = discover();
+                ui.post(() -> {
+                    if (generation!=epoch || !find.isAttachedToWindow() || a.isFinishing()) return;
+                    find.setEnabled(true);
+                    if (ips.isEmpty()) { find.setText("未找到 · 重试"); return; }
+                    if (ips.size()==1 && old.equals(host.getText().toString())) {
+                        host.setText("wss://"+ips.get(0));
+                        find.setText("已找到 · 重搜");
+                    } else {
+                        find.setText("重新搜索");
+                        new AlertDialog.Builder(a).setTitle("选择电脑")
+                            .setItems(ips.toArray(new String[0]),(d,i) -> host.setText("wss://"+ips.get(i)))
+                            .show();
+                    }
+                });
+            },"Box discovery").start();
+        });
+        LinearLayout row=new LinearLayout(a);
+        row.setPadding(0,dp,0,0);
+        row.addView(scan,new LinearLayout.LayoutParams(0,-2,1));
+        row.addView(find,new LinearLayout.LayoutParams(0,-2,1));
+        panel.addView(row);
+        find.post(() -> find.performClick());
+    }
+    public static void submitView(LinearLayout panel){
+        submit=new WeakReference<>(panel.getChildAt(panel.getChildCount()-1));
+    }
+    public static void scanResult(Activity a,int request,int result,android.content.Intent data){
+        if(request!=8492 || result!=Activity.RESULT_OK || data==null || screen.get()!=a) return;
+        PairCode pair=PairCode.parse(data.getStringExtra("box"));
+        EditText host=addressField.get(), code=codeField.get();
+        android.view.View button=submit.get();
+        if(pair==null || host==null || code==null || button==null)return;
+        button.post(() -> {
+            if(!button.isAttachedToWindow() || screen.get()!=a)return;
+            ++epoch;
+            host.setText(pair.url);
+            code.setText(pair.secret);
+            scannedPin=pair.ip+"/"+pair.pin;
+            try {button.performClick();} finally {scannedPin="";}
+        });
+    }
+    private static List<String> discover() {
+        Set<String> found = new LinkedHashSet<>();
+        String nonce = String.format(Locale.ROOT,"%016x",new SecureRandom().nextLong());
+        byte[] query = ("CODEXBOX/2 FIND "+nonce).getBytes(StandardCharsets.US_ASCII);
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true);
+            sock.setSoTimeout(200);
+            Set<InetAddress> targets = new LinkedHashSet<>();
+            targets.add(InetAddress.getByName("255.255.255.255"));
+            for (NetworkInterface ni: Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback() || ni.isPointToPoint()) continue;
+                for (InterfaceAddress ad: ni.getInterfaceAddresses())
+                    if (ad.getBroadcast()!=null && ad.getAddress().isSiteLocalAddress()) targets.add(ad.getBroadcast());
+            }
+            for(int n=0;n<2;n++) {
+                for (InetAddress dest: targets) {
+                    for(int port=PORT;port<=PORT+1;port++){
+                        try { sock.send(new DatagramPacket(query,query.length,dest,port)); } catch (Exception ignored) {}
+                    }
+                }
+                long until = System.nanoTime()+650000000L;
+                while (System.nanoTime()<until && found.size()<12) {
+                    DatagramPacket p = new DatagramPacket(new byte[128],128);
+                    try { sock.receive(p); } catch (SocketTimeoutException e) { continue; }
+                    if ((p.getPort()==PORT || p.getPort()==PORT+1) && p.getAddress() instanceof Inet4Address && p.getAddress().isSiteLocalAddress()
+                        && new String(p.getData(),0,p.getLength(),StandardCharsets.US_ASCII).equals("CODEXBOX/2 HERE "+nonce))
+                        found.add(p.getAddress().getHostAddress()+":"+p.getPort());
+                }
+            }
+        } catch (Exception ignored) { /* The original manual address field remains available. */ }
+        return new ArrayList<>(found);
+    }
+
+    public static void desktop(Object request){
+        String ticket=desktopTicket;
+        if(!ticket.matches("[a-f0-9]{32}"))return;
+        try {
+            request.getClass().getMethod("header",String.class,String.class)
+              .invoke(request,"X-Box-Desktop",ticket);
+        }catch(Exception ignored){ /* A missing ticket fails closed on the PC. */ }
+    }
+    public static void connected(JSONObject info) {
+        desktopTicket=info.optString("desktopTicket","");
+        String ip = info.optString("ipv4","");
+        String mac = info.optString("mac","");
+        if (!ip.equals(target) || trusted.isEmpty() || !mac.matches("([0-9A-F]{2}:){5}[0-9A-F]{2}")) return;
+        ui.post(() -> {
+            Activity a = screen.get();
+            if (a==null || a.isFinishing() || a.isDestroyed() || !target.equals(ip) || offered.equals(ip+mac)) return;
+            SharedPreferences p = a.getSharedPreferences("appearance",0);
+            if (ip.equals(p.getString("wakeIp","")) && mac.equals(p.getString("wakeMac",""))) return;
+            offered = ip+mac;
+            new AlertDialog.Builder(a).setTitle("已连接 · 保存唤醒地址？")
+                .setMessage("IPv4    "+ip+"\nMAC    "+mac+"\n\n只更新唤醒配置的 IP 与 MAC，名称由你填写。\n\n如需控制电脑，请先在电脑面板允许本次控制。")
+                .setNegativeButton("暂不",null)
+                .setPositiveButton("保存",(d,w) -> p.edit().putString("wakeIp",ip).putString("wakeMac",mac).apply())
+                .show();
+        });
+    }
+}

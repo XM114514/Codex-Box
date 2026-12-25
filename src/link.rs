@@ -1,0 +1,612 @@
+use crate::{
+    adapters::{Adapter, display},
+    desktop::{Frames, RemoteInput},
+    protocol::{self, Phase},
+};
+use anyhow::{Context, Result, bail};
+use futures_util::{SinkExt, StreamExt};
+use rand::Rng;
+use rcgen::generate_simple_self_signed;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use subtle::ConstantTimeEq;
+use tokio::{
+    net::{TcpListener, TcpStream, UdpSocket},
+    sync::{Semaphore, watch},
+    task::JoinSet,
+    time::{MissedTickBehavior, interval, timeout},
+};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer},
+};
+use tokio_tungstenite::{
+    accept_hdr_async_with_config,
+    tungstenite::{
+        Message,
+        handshake::server::{ErrorResponse, Request, Response},
+        protocol::WebSocketConfig,
+    },
+};
+pub const PORT: u16 = 48521;
+const AGE: Duration = Duration::from_secs(300);
+const HELLO: Duration = Duration::from_secs(12);
+const IDLE: Duration = Duration::from_secs(42);
+const HEARTBEAT: Duration = Duration::from_secs(12);
+type Shared = Arc<Mutex<Session>>;
+#[cfg(test)]
+#[path = "link/tests.rs"]
+mod transport_tests;
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub running: bool,
+    pub discovering: bool,
+    pub address: String,
+    pub pin: String,
+    pub fingerprint: String,
+    pub connection_id: String,
+    pub desktop_allowed: bool,
+    pub streaming: bool,
+    pub code: String,
+    pub seconds: u64,
+    pub bound: Option<Ipv4Addr>,
+    pub online: bool,
+    pub latency: Option<u64>,
+    pub uptime: u64,
+    pub note: String,
+    pub checks: u64,
+    pub error: String,
+}
+struct Session {
+    start: Instant,
+    secret: String,
+    bound: Option<Ipv4Addr>,
+    failed: u8,
+    blocked: Option<Instant>,
+    current: u64,
+    ticket: String,
+    allowed: bool,
+    streaming: bool,
+    revoke: watch::Sender<u64>,
+    connected: Option<Instant>,
+    latency: Option<u64>,
+    checks: u64,
+    note: String,
+}
+impl Session {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            secret: format!("{:08}", rand::rng().random_range(0..100_000_000u32)),
+            bound: None,
+            failed: 0,
+            blocked: None,
+            current: rand::random(),
+            ticket: String::new(),
+            allowed: false,
+            streaming: false,
+            revoke: watch::channel(0).0,
+            connected: None,
+            latency: None,
+            checks: 0,
+            note: "连接服务已启动，等待手机搜索".into(),
+        }
+    }
+    fn remaining(&self) -> u64 {
+        AGE.saturating_sub(self.start.elapsed()).as_secs()
+    }
+    fn revoke_desktop(&mut self) {
+        self.allowed = false;
+        self.streaming = false;
+        self.revoke.send_modify(|v| *v = v.wrapping_add(1));
+    }
+    fn accepts_desktop(&self, ip: Ipv4Addr, ticket: &[u8]) -> bool {
+        self.connected.is_some()
+            && self.bound == Some(ip)
+            && self.allowed
+            && !self.streaming
+            && ticket.len() == 32
+            && bool::from(self.ticket.as_bytes().ct_eq(ticket))
+    }
+    fn validate(&mut self, addr: Ipv4Addr, header: &[u8]) -> u16 {
+        if self.bound.is_some_and(|ip| addr != ip) {
+            return 403;
+        }
+        if self.bound.is_none() && self.remaining() == 0 {
+            return 401;
+        }
+        if self.blocked.is_some_and(|t| Instant::now() < t) {
+            return 429;
+        }
+        let expected = format!("Bearer {}", self.secret);
+        if !bool::from(header.ct_eq(expected.as_bytes())) {
+            self.failed += 1;
+            self.note = "连接口令不匹配，请核对电脑上的 8 位数字".into();
+            if self.failed >= 5 {
+                self.failed = 0;
+                self.blocked = Some(Instant::now() + Duration::from_secs(30));
+                self.note = "口令连续错误，已暂停验证 30 秒".into();
+            }
+            return 401;
+        }
+        self.failed = 0;
+        101
+    }
+}
+
+pub struct Service {
+    #[cfg(test)]
+    der: tokio_rustls::rustls::pki_types::CertificateDer<'static>,
+    info: Status,
+    session: Shared,
+    stop: watch::Sender<bool>,
+    worker: tokio::task::JoinHandle<()>,
+}
+impl Service {
+    pub async fn start(net: Adapter, port: u16) -> Result<Self> {
+        let bind = |p| -> std::io::Result<TcpListener> {
+            let socket = tokio::net::TcpSocket::new_v4()?;
+            socket.bind((net.ip, p).into())?;
+            socket.listen(32)
+        };
+        let listener = bind(port)
+            .or_else(|e| {
+                if port == PORT
+                    && matches!(
+                        e.kind(),
+                        std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                    )
+                {
+                    bind(PORT + 1)
+                } else {
+                    Err(e)
+                }
+            })
+            .context("TCP 监听失败，请检查所选网卡和端口")?;
+        let port = listener.local_addr()?.port();
+        let identity = generate_simple_self_signed(vec![net.ip.to_string()])?;
+        let der = identity.cert.der().clone();
+        let digest = Sha256::digest(der.as_ref());
+        let pin = digest[..8]
+            .chunks(2)
+            .map(|b| format!("{:02X}{:02X}", b[0], b[1]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let cfg = ServerConfig::builder_with_provider(
+            tokio_rustls::rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(vec![der.clone()], key.into())?;
+        let acceptor = TlsAcceptor::from(Arc::new(cfg));
+        let session = Arc::new(Mutex::new(Session::new()));
+        // Broadcast delivery on Windows requires INADDR_ANY. Only reply to the chosen subnet,
+        // using the chosen interface as the reply source. No service secrets in discovery.
+        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).await.ok();
+        let info = Status {
+            running: true,
+            discovering: udp.is_some(),
+            address: format!("wss://{}:{port}", net.ip),
+            fingerprint: format!("{digest:X}"),
+            pin,
+            ..Default::default()
+        };
+        let (stop, mut close) = watch::channel(false);
+        let state = session.clone();
+        let nic = net.clone();
+        let worker = tokio::spawn(async move {
+            let mut tasks = JoinSet::new();
+            if let Some(s) = udp {
+                tasks.spawn(discovery(s, nic.clone(), state.clone()));
+            }
+            let (active, _) = watch::channel(0u64);
+            let slots = Arc::new(Semaphore::new(10));
+            loop {
+                tokio::select! {
+                    _=close.changed()=>break,
+                    Some(_)=tasks.join_next(),if !tasks.is_empty()=>{},
+                    result=listener.accept()=>{
+                        let Ok((stream,SocketAddr::V4(addr)))=result else {tokio::time::sleep(Duration::from_millis(100)).await; continue};
+                        let ip=*addr.ip();
+                        if !nic.contains(ip) {continue}
+                        let Ok(permit)=slots.clone().try_acquire_owned() else {continue};
+                        let (tls,shared,adapter,tx)=(acceptor.clone(),state.clone(),nic.clone(),active.clone());
+                        tasks.spawn(async move{
+                            let _permit=permit;
+                            let _=serve(stream,ip,tls,shared,adapter,tx).await;
+                        });
+                    }
+                }
+            }
+            tasks.shutdown().await;
+        });
+        Ok(Self {
+            #[cfg(test)]
+            der,
+            session,
+            info,
+            worker,
+            stop,
+        })
+    }
+    pub async fn shutdown(self) {
+        self.session.lock().unwrap().revoke_desktop();
+        let _ = self.stop.send(true);
+        let _ = self.worker.await;
+    }
+    pub fn set_desktop(&self, consent: Option<u64>) {
+        let mut s = self.session.lock().unwrap();
+        if let Some(id) = consent {
+            if s.current == id && s.connected.is_some() {
+                s.allowed = true;
+                s.note = "已允许本次连接，请在手机进入电脑控制".into();
+            }
+        } else {
+            s.revoke_desktop();
+            s.note = "已关闭桌面共享和键鼠控制".into();
+        }
+    }
+    pub fn snapshot(&self) -> Status {
+        let s = self.session.lock().unwrap();
+        let mut out = self.info.clone();
+        out.seconds = s.remaining();
+        if s.bound.is_none() && out.seconds > 0 {
+            out.code = s.secret.clone()
+        }
+        out.bound = s.bound;
+        out.online = s.connected.is_some();
+        if out.online {
+            out.connection_id = s.current.to_string();
+        }
+        out.desktop_allowed = s.allowed;
+        out.streaming = s.streaming;
+        out.latency = s.latency;
+        out.uptime = s.connected.map_or(0, |t| t.elapsed().as_secs());
+        out.note = s.note.clone();
+        out.checks = s.checks;
+        out
+    }
+}
+
+fn reply(input: &[u8]) -> Option<String> {
+    let (version, nonce) = std::str::from_utf8(input).ok()?.split_once(" FIND ")?;
+    if !matches!(version, "CODEXBOX/1" | "CODEXBOX/2") {
+        return None;
+    }
+    if nonce.len() != 16 || !nonce.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!("{version} HERE {nonce}"))
+}
+async fn discovery(sock: UdpSocket, net: Adapter, state: Shared) {
+    let mut buf = [0; 128];
+    let mut last = Instant::now();
+    let mut count = 0;
+    while let Ok((len, SocketAddr::V4(addr))) = sock.recv_from(&mut buf).await {
+        if !net.contains(*addr.ip()) {
+            continue;
+        }
+        if last.elapsed() > Duration::from_secs(1) {
+            count = 0;
+            last = Instant::now()
+        }
+        if count >= 20 {
+            continue;
+        }
+        if let Some(answer) = reply(&buf[..len]) {
+            {
+                let mut s = state.lock().unwrap();
+                if s.bound.is_some_and(|ip| ip != *addr.ip()) {
+                    continue;
+                }
+                if s.bound.is_none() {
+                    if s.remaining() == 0 {
+                        continue;
+                    }
+                    s.note = format!("已回复 {} 的搜索，等待证书核对", addr.ip());
+                }
+            }
+            count += 1;
+            let _ = sock.send_to(answer.as_bytes(), addr).await;
+        }
+    }
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>>;
+
+// This connection is useful only while the authenticated root connection and
+// the local grant both live. Revocation drops the capture future and input guard.
+async fn stream_desktop(
+    mut ws: Socket,
+    state: Shared,
+    id: u64,
+    mut revoked: watch::Receiver<u64>,
+) -> Result<()> {
+    let start = tokio::select! {
+        _=revoked.changed()=>return Ok(()),
+        result=timeout(HELLO,ws.next())=>result?.context("Missing desktop start")??,
+    };
+    let config: serde_json::Value = serde_json::from_str(start.to_text()?)?;
+    anyhow::ensure!(
+        config["type"] == "start" && config["codec"] == "jpeg" && config["cursor"] == "client",
+        "Bad desktop start"
+    );
+    let width = config["maxWidth"]
+        .as_u64()
+        .context("Width")?
+        .clamp(320, 1600) as u32;
+    let fps = config["maxFps"].as_u64().context("FPS")?.clamp(1, 15);
+    let frames = Frames::start(width)?;
+    {
+        let mut s = state.lock().unwrap();
+        anyhow::ensure!(
+            s.current == id && s.allowed && !s.streaming && !revoked.has_changed()?,
+            "Permission expired"
+        );
+        s.streaming = true;
+        s.note = "手机正在查看主屏幕，可操作键盘和鼠标".into();
+    }
+    let (mut sink, mut source) = ws.split();
+    let permitted = || {
+        let s = state.lock().unwrap();
+        s.current == id && s.allowed && s.streaming
+    };
+    let send = async {
+        let mut pace = interval(Duration::from_micros(1_000_000 / fps));
+        pace.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        while permitted() {
+            pace.tick().await;
+            let jpeg = frames.next().await?;
+            if !permitted() {
+                break;
+            }
+            timeout(Duration::from_secs(3), sink.send(Message::binary(jpeg))).await??;
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    let receive = async {
+        let mut input = RemoteInput::default();
+        while let Some(message) = timeout(Duration::from_secs(20), source.next()).await? {
+            match message? {
+                Message::Text(text) => {
+                    if !permitted() {
+                        break;
+                    }
+                    input.apply(&serde_json::from_str(&text)?)?;
+                }
+                // Tungstenite queues pong automatically and flushes on next read/write.
+                Message::Ping(_) | Message::Pong(_) => {}
+                _ => break,
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    };
+    let result = tokio::select! {
+        biased;
+        _=revoked.changed()=>None,
+        r=send=>Some(r),
+        r=receive=>Some(r),
+    };
+    let Some(result) = result else {
+        let _ = timeout(
+            Duration::from_millis(250),
+            sink.send(Message::text(r#"{"type":"denied"}"#)),
+        )
+        .await;
+        return Ok(());
+    };
+    if !revoked.has_changed().unwrap_or(true) {
+        let mut s = state.lock().unwrap();
+        if s.current == id && s.allowed {
+            s.streaming = false;
+            s.note = if result.is_ok() {
+                "已停止传输，本次连接仍允许远控"
+            } else {
+                "画面中断，请检查电脑是否锁屏后重试"
+            }
+            .into();
+        }
+    }
+    result
+}
+
+async fn serve(
+    stream: TcpStream,
+    ip: Ipv4Addr,
+    tls: TlsAcceptor,
+    state: Shared,
+    net: Adapter,
+    active: watch::Sender<u64>,
+) -> Result<()> {
+    stream.set_nodelay(true)?;
+    let stream = match timeout(Duration::from_secs(50), tls.accept(stream)).await {
+        Ok(Ok(stream)) => stream,
+        _ => {
+            let mut s = state.lock().unwrap();
+            if s.bound.is_none() {
+                s.note = "TLS 握手未完成，请在手机核对证书指纹".into()
+            }
+            bail!("TLS failed")
+        }
+    };
+    let mut desktop = None;
+    let verify = |req: &Request, res: Response| -> std::result::Result<Response, ErrorResponse> {
+        let status = if (req.uri() != "/" && req.uri() != "/box/v1/desktop")
+            || req.headers().contains_key("origin")
+        {
+            403
+        } else {
+            let h = req
+                .headers()
+                .get("authorization")
+                .map(|v| v.as_bytes())
+                .unwrap_or_default();
+            let mut s = state.lock().unwrap();
+            if req.uri() == "/box/v1/desktop" {
+                let key = req
+                    .headers()
+                    .get("x-box-desktop")
+                    .map(|v| v.as_bytes())
+                    .unwrap_or_default();
+                if s.accepts_desktop(ip, key) {
+                    desktop = Some((s.current, s.revoke.subscribe()));
+                    s.validate(ip, h)
+                } else {
+                    403
+                }
+            } else {
+                s.validate(ip, h)
+            }
+        };
+        if status == 101 {
+            Ok(res)
+        } else {
+            Err(Response::builder()
+                .status(status)
+                .header("Content-Length", "0")
+                .header("Connection", "close")
+                .body(None)
+                .unwrap())
+        }
+    };
+    let cfg = WebSocketConfig::default()
+        .max_frame_size(Some(16384))
+        .max_message_size(Some(32768));
+    let mut ws = timeout(
+        HELLO,
+        accept_hdr_async_with_config(stream, verify, Some(cfg)),
+    )
+    .await??;
+    if let Some((id, revoked)) = desktop {
+        return stream_desktop(ws, state, id, revoked).await;
+    }
+    let ticket = format!("{:032x}", rand::random::<u128>());
+    let mut phase = Phase::New;
+    let display = display();
+    timeout(HELLO, async {
+        while phase != Phase::Online {
+            match ws.next().await.transpose()? {
+                Some(Message::Text(data)) => {
+                    if let Some(mut ans) = protocol::dispatch(&mut phase, &data, &net, &display) {
+                        if let Some(info) = ans.pointer_mut("/result/codexBox") {
+                            info["desktopTicket"] = ticket.clone().into();
+                        }
+                        ws.send(Message::text(ans.to_string())).await?;
+                    }
+                }
+                Some(Message::Ping(_)) => ws.flush().await?,
+                _ => bail!("Connection closed before initialization"),
+            }
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await??;
+    let id = {
+        let mut s = state.lock().unwrap();
+        if s.bound.is_some_and(|x| x != ip) || (s.bound.is_none() && s.remaining() == 0) {
+            bail!("Expired")
+        }
+        s.bound = Some(ip);
+        s.revoke_desktop();
+        s.ticket = ticket;
+        s.current = s.current.wrapping_add(1);
+        s.connected = Some(Instant::now());
+        s.latency = None;
+        s.note = format!("已验证 {ip}，连接已加密");
+        active.send_replace(s.current);
+        (s.current, active.subscribe())
+    };
+    let (id, mut cancel) = id;
+    let mut beats = interval(HEARTBEAT);
+    beats.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut sent = None;
+    let mut pong = Instant::now();
+    let mut seq = 0u64;
+    let result:Result<()>=async{
+        loop{
+            let out=tokio::select!{
+                _=cancel.changed()=>break,
+                _=beats.tick()=>{
+                    if pong.elapsed()>=IDLE {break}
+                    seq+=1;
+                    sent=Some(Instant::now());
+                    Message::Ping(seq.to_be_bytes().to_vec().into())
+                }
+                message=ws.next()=>match message.transpose()?{
+                    Some(Message::Pong(p))=>{
+                        if p.as_ref()==seq.to_be_bytes() && let Some(time)=sent.take(){
+                            pong=Instant::now();
+                            let mut s=state.lock().unwrap();
+                            if s.current==id {s.latency=Some(time.elapsed().as_millis() as u64);s.checks+=1;}
+                        }
+                        continue
+                    }
+                    Some(Message::Ping(_))=>{timeout(HELLO,ws.flush()).await??;continue}
+                    Some(Message::Close(_))=>{let _=timeout(HELLO,ws.flush()).await;break}
+                    Some(Message::Text(data))=>{
+                        let Some(value)=protocol::dispatch(&mut phase,&data,&net,&display) else {continue};
+                        Message::text(value.to_string())
+                    }
+                    _=>break
+                }
+            };
+            timeout(HELLO,ws.send(out)).await??;
+        }
+        Ok(())
+    }.await;
+    let mut s = state.lock().unwrap();
+    if s.current == id {
+        s.revoke_desktop();
+        s.ticket.clear();
+        s.connected = None;
+        s.latency = None;
+        s.note = "手机已离线，等待原设备重连".into()
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn challenge() {
+        assert_eq!(
+            reply(b"CODEXBOX/1 FIND 0123456789abcdef").unwrap(),
+            "CODEXBOX/1 HERE 0123456789abcdef"
+        );
+        assert!(reply(b"CODEXBOX/1 FIND 0000").is_none());
+        assert!(reply(b"CODEXBOX/1 FIND ;!!!456789abcdef").is_none());
+    }
+    #[test]
+    fn scope() {
+        let n = crate::adapters::sample();
+        assert!(n.contains("192.168.1.9".parse().unwrap()));
+        assert!(!n.contains("192.168.2.9".parse().unwrap()));
+        assert!(!n.contains("8.8.8.8".parse().unwrap()));
+    }
+    #[test]
+    fn expiry_and_throttle() {
+        let ip = crate::adapters::sample().ip;
+        let mut s = Session::new();
+        let key = format!("Bearer {}", s.secret);
+        assert_eq!(s.validate(ip, key.as_bytes()), 101);
+        for _ in 0..5 {
+            assert_eq!(s.validate(ip, b"bad"), 401)
+        }
+        assert_eq!(s.validate(ip, key.as_bytes()), 429);
+        s.blocked = None;
+        s.start -= AGE;
+        assert_eq!(s.validate(ip, key.as_bytes()), 401);
+        s.bound = Some(ip);
+        assert_eq!(s.validate(ip, key.as_bytes()), 101);
+        assert_eq!(s.validate(Ipv4Addr::LOCALHOST, key.as_bytes()), 403);
+    }
+}
