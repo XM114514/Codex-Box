@@ -111,7 +111,7 @@ def test(pw,proc):
             assert e.response.status_code==403
     def allow():
         page.get_by_text('允许电脑控制',exact=True).click()
-        page.get_by_text('允许本次控制').click()
+        page.get_by_text('信任并允许控制').click()
         page.get_by_text('停止并撤销控制').wait_for()
     def reopen():
         start().wait(5)

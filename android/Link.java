@@ -30,6 +30,41 @@ public final class Link implements X509TrustManager {
     private static volatile String target = "";
     private static volatile String trusted = "";
     private static volatile String desktopTicket="";
+    private static volatile String resume="",endpoint="",pinnedKey="",verifiedKey="";
+    private static volatile int connectionEpoch;
+    public static void start(Activity a,Object server) {
+        screen=new WeakReference<>(a);
+        Options.load(a);Updater.boot(a);Options.resume(a);
+        try{
+            if((Boolean)server.getClass().getMethod("getConfigured").invoke(server))return;
+            String saved=Vault.read(a,"pair");if(saved.isEmpty())return;
+            JSONObject pair=new JSONObject(saved);
+            String url=pair.getString("url"),token=pair.getString("token"),key=pair.getString("key");
+            if(!token.matches("[a-f0-9]{64}")||key.length()<32||!PairCode.local(URI.create(url).getHost()))return;
+            final int id=++connectionEpoch;
+            reconnect(server,url,token,key);
+            ui.postDelayed(()->{
+                if(id!=connectionEpoch || a.isFinishing() || a.isDestroyed())return;
+                new Thread(()->{
+                    List<String> found=discover();
+                    ui.post(()->{
+                        if(id!=connectionEpoch||a.isFinishing()||a.isDestroyed()||found.size()!=1)return;
+                        String other="wss://"+found.get(0);
+                        if(!other.equals(url)){
+                            try{reconnect(server,other,token,key);}catch(Exception ignored){}
+                        }
+                    });
+                },"Find trusted computer").start();
+            },4500);
+        }catch(Exception e){android.widget.Toast.makeText(a,"自动重连失败，请检查配对记录",1).show();}
+    }
+    static void reconnect(Object server,String url,String token,String key)throws Exception{
+        endpoint=url;target=URI.create(url).getHost();trusted="";pinnedKey=key;resume=token;
+        server.getClass().getMethod("configure",String.class,String.class).invoke(server,url,token);
+    }
+    public static void disconnect(){connectionEpoch++;}
+    public static String token(){return resume;}
+
     private static volatile String scannedPin = "";
     private static WeakReference<EditText> addressField=new WeakReference<>(null);
     private static WeakReference<EditText> codeField=new WeakReference<>(null);
@@ -55,6 +90,7 @@ public final class Link implements X509TrustManager {
         if(!PairCode.local(ip) || !"wss".equals(uri.getScheme()) ||
            (uri.getPort()!=PORT && uri.getPort()!=PORT+1) || !code.matches("[0-9]{8}") ||
            (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))) throw new IllegalArgumentException();
+        connectionEpoch++;endpoint=url;resume="";pinnedKey="";verifiedKey="";
         target = ip;
         desktopTicket="";
         trusted = scannedPin.startsWith(ip + "/") ? scannedPin : "";
@@ -80,6 +116,12 @@ public final class Link implements X509TrustManager {
             StringBuilder hex = new StringBuilder();
             for (byte b: digest) hex.append(String.format(Locale.ROOT,"%02X",b & 255));
             String pin = ip + "/" + hex;
+            String key=android.util.Base64.encodeToString(leaf.getPublicKey().getEncoded(),android.util.Base64.NO_WRAP);
+            if(!pinnedKey.isEmpty()){
+                if(!key.equals(pinnedKey)||!ip.equals(target))throw new CertificateException("Computer identity changed");
+                verifiedKey=key;trusted=pin;return;
+            }
+            verifiedKey=key;
             String prior = trusted;
             if (!prior.isEmpty()) {
                 if (!pin.equals(prior)) throw new CertificateException("Certificate changed");
@@ -227,6 +269,9 @@ public final class Link implements X509TrustManager {
 
     public static void desktop(Object request){
         String ticket=desktopTicket;
+        if(!resume.isEmpty())try{
+            request.getClass().getMethod("header",String.class,String.class).invoke(request,"Authorization","Bearer "+resume);
+        }catch(Exception ignored){}
         if(!ticket.matches("[a-f0-9]{32}"))return;
         try {
             request.getClass().getMethod("header",String.class,String.class)
@@ -234,7 +279,19 @@ public final class Link implements X509TrustManager {
         }catch(Exception ignored){ /* A missing ticket fails closed on the PC. */ }
     }
     public static void connected(JSONObject info) {
+        connectionEpoch++;
         desktopTicket=info.optString("desktopTicket","");
+        Options.device(info);
+        String next=info.optString("resumeToken","");
+        if(next.matches("[a-f0-9]{64}"))resume=next;
+        if(!resume.isEmpty()&&!verifiedKey.isEmpty()&&!trusted.isEmpty()){
+            pinnedKey=verifiedKey;
+            Activity app=screen.get();
+            if(app!=null)try{
+                String data=new JSONObject().put("url",endpoint).put("token",resume).put("key",pinnedKey).toString();
+                if(!Vault.save(app,"pair",data))android.widget.Toast.makeText(app,"无法保存配对，请检查系统密钥库",1).show();
+            }catch(Exception ignored){}
+        }
         String ip = info.optString("ipv4","");
         String mac = info.optString("mac","");
         if (!ip.equals(target) || trusted.isEmpty() || !mac.matches("([0-9A-F]{2}:){5}[0-9A-F]{2}")) return;
@@ -245,7 +302,7 @@ public final class Link implements X509TrustManager {
             if (ip.equals(p.getString("wakeIp","")) && mac.equals(p.getString("wakeMac",""))) return;
             offered = ip+mac;
             new AlertDialog.Builder(a).setTitle("已连接 · 保存唤醒地址？")
-                .setMessage("IPv4    "+ip+"\nMAC    "+mac+"\n\n只更新唤醒配置的 IP 与 MAC，名称由你填写。\n\n如需控制电脑，请先在电脑面板允许本次控制。")
+                .setMessage("IPv4    "+ip+"\nMAC    "+mac+"\n\n只更新唤醒配置的 IP 与 MAC，名称由你填写。\n\n如需控制电脑，请先在电脑面板信任这部手机。")
                 .setNegativeButton("暂不",null)
                 .setPositiveButton("保存",(d,w) -> p.edit().putString("wakeIp",ip).putString("wakeMac",mac).apply())
                 .show();

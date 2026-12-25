@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from hashlib import sha256
 import shutil
 base=Path(__file__).resolve().parents[1]
-out=base/'release'/'0.2.0'
+out=base/'release'/'0.3.0'
 out.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(base/'THIRD-PARTY.txt',out/'THIRD-PARTY.txt')
 shutil.copyfile(base/'README.md',out/'README.md')
@@ -19,11 +19,11 @@ def archive(name,files,parent):
         print(dest.name,len(z.namelist()),'entries',dest.stat().st_size,'bytes')
     return dest
 source=[base/p for p in ['.gitignore','Cargo.toml','Cargo.lock','build.rs','build.ps1','README.md','THIRD-PARTY.txt','index.html','tauri.conf.json','tsconfig.json','vite.config.js','package.json','package-lock.json']]
-source.extend(base/p for p in ['.gitattributes','AGENTS.md','md/项目概述.md'])
+source.extend(base/p for p in ['.gitattributes','AGENTS.md','md/项目概述.md','.github/workflows/release.yml'])
 for folder,ext in [('src',['.rs']),('icons',['.png','.ico','.rgba']),('android',['.java','.py']),('tools',['.py','.ps1','.java']),('ui',['.css','.tsx','.ts'])]:
     source.extend(p for p in (base/folder).rglob('*') if p.suffix in ext and p.is_file())
-s=archive('CodexBox-0.2.0-source.zip',source,base)
-files=[out/'CodexBox.exe',out/'CodexBox-1.7.0.apk',out/'README.md',out/'THIRD-PARTY.txt']
+s=archive('CodexBox-0.3.0-source.zip',source,base)
+files=[out/'CodexBox.exe',out/'CodexBox-1.8.0.apk',out/'README.md',out/'THIRD-PARTY.txt']
 assert files[0].read_bytes()==(base/'target/release/CodexBox.exe').read_bytes()
-b=archive('CodexBox-0.2.0.zip',files,out)
+b=archive('CodexBox-0.3.0.zip',files,out)
 (out/'SHA256SUMS.txt').write_text(''.join(sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files+[b,s]),encoding='utf-8')

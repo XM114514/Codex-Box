@@ -191,3 +191,49 @@ fn inspect_real_adapter() {
         assert_eq!(a.mac.len(), 17);
     }
 }
+
+#[tokio::test]
+async fn persisted_credential_survives_restarts_and_honors_revocation() {
+    timeout(Duration::from_secs(20),async{
+        let mut net=crate::adapters::sample();
+        net.ip=Ipv4Addr::LOCALHOST;
+        let file=std::env::temp_dir().join(format!("codexbox-test-{}.dat",rand::random::<u64>()));
+        let server=Service::start_with(net.clone(),0,Some(file.clone())).await?;
+        let first=server.snapshot();
+        let mut c=connect(&server,&first.code).await?;
+        c.send(Message::text(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_box","version":"1.8.0"}}}"#)).await?;
+        let resp:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
+        let info=&resp["result"]["codexBox"];
+        let token=info["resumeToken"].as_str().unwrap();
+        assert_eq!(token.len(),64);
+        assert_eq!(info["restoreOnDisconnect"],true);
+        c.send(Message::text(r#"{"method":"initialized"}"#)).await?;
+        assert!(c.next().await.unwrap()?.is_ping());
+        c.send(Message::text(r#"{"method":"box/control","params":{"action":"normal"},"id":5}"#)).await?;
+        assert!(c.next().await.unwrap()?.to_text()?.contains("-32003"));
+        assert!(!serde_json::to_string(&server.snapshot())?.contains(token));
+        assert!(connect(&server,&first.code).await.is_err());
+        server.set_desktop(Some(server.snapshot().connection_id.parse()?));
+        drop(c);
+        server.shutdown().await;
+        let server=Service::start_with(net.clone(),0,Some(file.clone())).await?;
+        assert_eq!(first.fingerprint,server.snapshot().fingerprint);
+        assert!(server.snapshot().code.is_empty());
+        let mut c=connect(&server,token).await?;
+        let ticket=init(&mut c).await?;
+        assert!(server.snapshot().desktop_allowed);
+        let desktop=request(&server,token,Some(&ticket)).await?;
+        drop(desktop);
+        c.send(Message::text(r#"{"method":"box/control","params":{"action":"normal"},"id":6}"#)).await?;
+        assert!(c.next().await.unwrap()?.to_text()?.contains("accepted"));
+        server.set_desktop(None);
+        server.shutdown().await;
+        let server=Service::start_with(net,0,Some(file.clone())).await?;
+        let mut c=connect(&server,token).await?;
+        let ticket=init(&mut c).await?;
+        assert!(request(&server,token,Some(&ticket)).await.is_err());
+        server.shutdown().await;
+        std::fs::remove_file(file)?;
+        Ok::<(),anyhow::Error>(())
+    }).await.unwrap().unwrap();
+}

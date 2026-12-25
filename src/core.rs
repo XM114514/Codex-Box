@@ -45,6 +45,8 @@ fn preference() -> Option<PathBuf> {
     )
 }
 async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<String>) {
+    crate::host::warmup();
+    crate::update::start(false);
     let mut list = adapters();
     let mut selected = list.first().cloned();
     let mut light = preference()
@@ -82,7 +84,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
             link.error = "未找到局域网网卡，请接入以太网或 Wi-Fi 后刷新".into()
         }
         writer.send_replace(
-            json!({"adapters":list,"selected":selected,"link":link,"light":light}).to_string(),
+            json!({"adapters":list,"selected":selected,"link":link,"light":light,"update":crate::update::snapshot()}).to_string(),
         );
         let action = tokio::select! {
             r=rx.recv()=>match r{Some(a)=>a,None=>break},
@@ -90,11 +92,21 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
         };
         match action.as_str() {
             "quit" => break,
+            "check-update" | "install-update" => crate::update::start(action == "install-update"),
             "toggle" => {
                 enabled = service.is_none();
                 restart = true
             }
-            "renew" if service.is_some() => restart = true,
+            "renew" if service.is_some() => {
+                if let Some(old) = service.take() {
+                    old.shutdown().await
+                }
+                if crate::pairing::forget().is_ok() {
+                    restart = true
+                } else {
+                    error = "无法移除本机配对，请检查权限".into()
+                }
+            }
             "desktop-off" => {
                 if let Some(s) = &service {
                     s.set_desktop(None)

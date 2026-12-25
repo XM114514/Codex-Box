@@ -27,7 +27,15 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
     }
     if !matches!(
         action.as_str(),
-        "toggle" | "renew" | "light-on" | "light-off" | "desktop-off" | "refresh" | "quit"
+        "toggle"
+            | "renew"
+            | "light-on"
+            | "light-off"
+            | "desktop-off"
+            | "check-update"
+            | "install-update"
+            | "refresh"
+            | "quit"
     ) && !action
         .strip_prefix("desktop-on ")
         .is_some_and(|v| v.parse::<u64>().is_ok())

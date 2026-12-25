@@ -113,6 +113,9 @@ fn tray_image(active: bool) -> Result<Icon> {
     Ok(Icon::from_rgba(pixels, 32, 32)?)
 }
 
+pub fn quit_for_update() {
+    post(WAKE + 1);
+}
 pub fn run() -> Result<()> {
     // Event used only to activate the existing panel on a second launch.
     let name: Vec<_> = "Local\\Elaina.CodexBox.Show.v2\0".encode_utf16().collect();
@@ -135,7 +138,7 @@ pub fn run() -> Result<()> {
     }
     let bus = crate::core::start();
     let menu = Menu::new();
-    let info = MenuItem::new("Codex Box  ·  0.2.0", false, None);
+    let info = MenuItem::new("Codex Box  ·  0.3.0", false, None);
     let revoke = MenuItem::new("停止共享并撤销控制", false, None);
     let open = MenuItem::new("打开管理面板", true, None);
     let toggle = MenuItem::new("暂停连接", true, None);
@@ -282,6 +285,9 @@ pub fn run() -> Result<()> {
     }
     let _ = bus.tx.send("quit".into());
     bus.thread.join().ok();
+    if crate::update::RESTART.load(std::sync::atomic::Ordering::SeqCst) {
+        Command::new(std::env::current_exe()?).spawn()?;
+    }
     if let Some(mut c) = child {
         for _ in 0..20 {
             if matches!(c.try_wait(), Ok(Some(_))) {

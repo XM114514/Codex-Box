@@ -65,6 +65,9 @@ pub struct Status {
     pub error: String,
 }
 struct Session {
+    record: Option<crate::pairing::Pair>,
+    shield: Option<crate::host::Shield>,
+    storage: Option<std::path::PathBuf>,
     start: Instant,
     secret: String,
     bound: Option<Ipv4Addr>,
@@ -84,6 +87,9 @@ impl Session {
     fn new() -> Self {
         Self {
             start: Instant::now(),
+            record: None,
+            shield: None,
+            storage: None,
             secret: format!("{:08}", rand::rng().random_range(0..100_000_000u32)),
             bound: None,
             failed: 0,
@@ -102,7 +108,14 @@ impl Session {
     fn remaining(&self) -> u64 {
         AGE.saturating_sub(self.start.elapsed()).as_secs()
     }
+    fn persist(&self) -> Result<()> {
+        if let (Some(r), Some(file)) = (&self.record, &self.storage) {
+            r.save(file)?
+        }
+        Ok(())
+    }
     fn revoke_desktop(&mut self) {
+        self.shield = None;
         self.allowed = false;
         self.streaming = false;
         self.revoke.send_modify(|v| *v = v.wrapping_add(1));
@@ -116,6 +129,13 @@ impl Session {
             && bool::from(self.ticket.as_bytes().ct_eq(ticket))
     }
     fn validate(&mut self, addr: Ipv4Addr, header: &[u8]) -> u16 {
+        if self.record.is_some() {
+            return if bool::from(header.ct_eq(format!("Bearer {}", self.secret).as_bytes())) {
+                101
+            } else {
+                403
+            };
+        }
         if self.bound.is_some_and(|ip| addr != ip) {
             return 403;
         }
@@ -151,6 +171,13 @@ pub struct Service {
 }
 impl Service {
     pub async fn start(net: Adapter, port: u16) -> Result<Self> {
+        Self::start_with(net, port, crate::pairing::path()).await
+    }
+    async fn start_with(
+        net: Adapter,
+        port: u16,
+        storage: Option<std::path::PathBuf>,
+    ) -> Result<Self> {
         let bind = |p| -> std::io::Result<TcpListener> {
             let socket = tokio::net::TcpSocket::new_v4()?;
             socket.bind((net.ip, p).into())?;
@@ -172,14 +199,40 @@ impl Service {
             .context("TCP 监听失败，请检查所选网卡和端口")?;
         let port = listener.local_addr()?.port();
         let identity = generate_simple_self_signed(vec![net.ip.to_string()])?;
-        let der = identity.cert.der().clone();
+        let mut initial = Session::new();
+        let mut record = storage
+            .as_ref()
+            .filter(|p| p.exists())
+            .and_then(|p| crate::pairing::Pair::load(p).ok());
+        let mut der = identity.cert.der().clone();
+        let mut private = identity.signing_key.serialize_der();
+        if let Some(p) = record.as_mut() {
+            private = p.key.clone();
+            if p.host != net.ip {
+                let signing = rcgen::KeyPair::try_from(private.as_slice())?;
+                der = rcgen::CertificateParams::new(vec![net.ip.to_string()])?
+                    .self_signed(&signing)?
+                    .der()
+                    .clone();
+                p.cert = der.to_vec();
+                p.host = net.ip;
+            } else {
+                der = p.cert.clone().into();
+            }
+            initial.bound = Some(p.phone);
+            initial.secret = p.token.clone();
+            initial.note = "已记住手机，等待安全重连".into();
+        }
+        initial.storage = storage;
+        initial.record = record;
+        let credentials = Arc::new((der.to_vec(), private.clone()));
         let digest = Sha256::digest(der.as_ref());
         let pin = digest[..8]
             .chunks(2)
             .map(|b| format!("{:02X}{:02X}", b[0], b[1]))
             .collect::<Vec<_>>()
             .join(" ");
-        let key = PrivatePkcs8KeyDer::from(identity.signing_key.serialize_der());
+        let key = PrivatePkcs8KeyDer::from(private);
         let cfg = ServerConfig::builder_with_provider(
             tokio_rustls::rustls::crypto::ring::default_provider().into(),
         )
@@ -187,7 +240,7 @@ impl Service {
         .with_no_client_auth()
         .with_single_cert(vec![der.clone()], key.into())?;
         let acceptor = TlsAcceptor::from(Arc::new(cfg));
-        let session = Arc::new(Mutex::new(Session::new()));
+        let session = Arc::new(Mutex::new(initial));
         // Broadcast delivery on Windows requires INADDR_ANY. Only reply to the chosen subnet,
         // using the chosen interface as the reply source. No service secrets in discovery.
         let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).await.ok();
@@ -219,9 +272,10 @@ impl Service {
                         if !nic.contains(ip) {continue}
                         let Ok(permit)=slots.clone().try_acquire_owned() else {continue};
                         let (tls,shared,adapter,tx)=(acceptor.clone(),state.clone(),nic.clone(),active.clone());
+                        let credentials=credentials.clone();
                         tasks.spawn(async move{
                             let _permit=permit;
-                            let _=serve(stream,ip,tls,shared,adapter,tx).await;
+                            let _=serve(stream,ip,tls,shared,adapter,tx,credentials).await;
                         });
                     }
                 }
@@ -247,11 +301,24 @@ impl Service {
         if let Some(id) = consent {
             if s.current == id && s.connected.is_some() {
                 s.allowed = true;
-                s.note = "已允许本次连接，请在手机进入电脑控制".into();
+                s.note = "已授权此手机，重连后仍可控制".into();
+                if let Some(r) = s.record.as_mut() {
+                    r.control = true
+                }
+                if s.persist().is_err() {
+                    s.note = "保存失败，本次授权未持久化".into()
+                }
             }
         } else {
             s.revoke_desktop();
-            s.note = "已关闭桌面共享和键鼠控制".into();
+            s.note = "已撤销此手机的控制权限".into();
+            if let Some(r) = s.record.as_mut() {
+                r.control = false
+            }
+            if s.persist().is_err() {
+                let _ = crate::pairing::forget();
+                s.note = "授权记录写入失败，请解除配对".into()
+            }
         }
     }
     pub fn snapshot(&self) -> Status {
@@ -266,7 +333,7 @@ impl Service {
         if out.online {
             out.connection_id = s.current.to_string();
         }
-        out.desktop_allowed = s.allowed;
+        out.desktop_allowed = s.allowed || s.record.as_ref().is_some_and(|r| r.control);
         out.streaming = s.streaming;
         out.latency = s.latency;
         out.uptime = s.connected.map_or(0, |t| t.elapsed().as_secs());
@@ -304,7 +371,7 @@ async fn discovery(sock: UdpSocket, net: Adapter, state: Shared) {
         if let Some(answer) = reply(&buf[..len]) {
             {
                 let mut s = state.lock().unwrap();
-                if s.bound.is_some_and(|ip| ip != *addr.ip()) {
+                if s.record.is_none() && s.bound.is_some_and(|ip| ip != *addr.ip()) {
                     continue;
                 }
                 if s.bound.is_none() {
@@ -336,14 +403,16 @@ async fn stream_desktop(
     };
     let config: serde_json::Value = serde_json::from_str(start.to_text()?)?;
     anyhow::ensure!(
-        config["type"] == "start" && config["codec"] == "jpeg" && config["cursor"] == "client",
+        config["type"] == "start"
+            && config["codec"] == "jpeg"
+            && matches!(config["cursor"].as_str(), Some("client" | "server")),
         "Bad desktop start"
     );
     let width = config["maxWidth"]
         .as_u64()
         .context("Width")?
-        .clamp(320, 1600) as u32;
-    let fps = config["maxFps"].as_u64().context("FPS")?.clamp(1, 15);
+        .clamp(320, 3840) as u32;
+    let fps = config["maxFps"].as_u64().context("FPS")?.clamp(1, 120);
     let frames = Frames::start(width)?;
     {
         let mut s = state.lock().unwrap();
@@ -425,6 +494,7 @@ async fn serve(
     state: Shared,
     net: Adapter,
     active: watch::Sender<u64>,
+    credentials: Arc<(Vec<u8>, Vec<u8>)>,
 ) -> Result<()> {
     stream.set_nodelay(true)?;
     let stream = match timeout(Duration::from_secs(50), tls.accept(stream)).await {
@@ -437,6 +507,7 @@ async fn serve(
             bail!("TLS failed")
         }
     };
+    let mut authenticated = String::new();
     let mut desktop = None;
     let verify = |req: &Request, res: Response| -> std::result::Result<Response, ErrorResponse> {
         let status = if (req.uri() != "/" && req.uri() != "/box/v1/desktop")
@@ -450,6 +521,7 @@ async fn serve(
                 .map(|v| v.as_bytes())
                 .unwrap_or_default();
             let mut s = state.lock().unwrap();
+            authenticated = s.secret.clone();
             if req.uri() == "/box/v1/desktop" {
                 let key = req
                     .headers()
@@ -489,7 +561,16 @@ async fn serve(
         return stream_desktop(ws, state, id, revoked).await;
     }
     let ticket = format!("{:032x}", rand::random::<u128>());
+    let mut new_token = None;
     let mut phase = Phase::New;
+    // Let the initial connection see the single hardware inventory without blocking other sessions.
+    if !cfg!(test) {
+        let _ = timeout(
+            Duration::from_secs(5),
+            tokio::task::spawn_blocking(crate::host::inventory),
+        )
+        .await;
+    }
     let display = display();
     timeout(HELLO, async {
         while phase != Phase::Online {
@@ -498,6 +579,21 @@ async fn serve(
                     if let Some(mut ans) = protocol::dispatch(&mut phase, &data, &net, &display) {
                         if let Some(info) = ans.pointer_mut("/result/codexBox") {
                             info["desktopTicket"] = ticket.clone().into();
+                            let req: serde_json::Value = serde_json::from_str(&data)?;
+                            if req
+                                .pointer("/params/clientInfo/version")
+                                .and_then(|v| v.as_str())
+                                .is_some_and(|v| v != "1.6.4" && v != "1.7.0")
+                                && authenticated.len() == 8
+                            {
+                                let token = format!(
+                                    "{:032x}{:032x}",
+                                    rand::random::<u128>(),
+                                    rand::random::<u128>()
+                                );
+                                info["resumeToken"] = token.clone().into();
+                                new_token = Some(token);
+                            }
                         }
                         ws.send(Message::text(ans.to_string())).await?;
                     }
@@ -511,11 +607,34 @@ async fn serve(
     .await??;
     let id = {
         let mut s = state.lock().unwrap();
-        if s.bound.is_some_and(|x| x != ip) || (s.bound.is_none() && s.remaining() == 0) {
+        if s.secret != authenticated
+            || (s.record.is_none() && s.bound.is_some_and(|x| x != ip))
+            || (s.bound.is_none() && s.remaining() == 0)
+        {
             bail!("Expired")
+        }
+        if let Some(token) = new_token {
+            s.record = Some(crate::pairing::Pair {
+                phone: ip,
+                host: net.ip,
+                cert: credentials.0.clone(),
+                key: credentials.1.clone(),
+                token: token.clone(),
+                control: false,
+            });
+            if let Err(err) = s.persist() {
+                s.record = None;
+                s.note = "不能保存配对，请检查用户目录权限".into();
+                return Err(err);
+            }
+            s.secret = token;
         }
         s.bound = Some(ip);
         s.revoke_desktop();
+        if let Some(r) = s.record.as_mut() {
+            r.phone = ip;
+            s.allowed = r.control;
+        }
         s.ticket = ticket;
         s.current = s.current.wrapping_add(1);
         s.connected = Some(Instant::now());
@@ -552,7 +671,20 @@ async fn serve(
                     Some(Message::Ping(_))=>{timeout(HELLO,ws.flush()).await??;continue}
                     Some(Message::Close(_))=>{let _=timeout(HELLO,ws.flush()).await;break}
                     Some(Message::Text(data))=>{
-                        let Some(value)=protocol::dispatch(&mut phase,&data,&net,&display) else {continue};
+                        let request=serde_json::from_str::<serde_json::Value>(&data).unwrap_or_default();
+                        let value=if request["method"]=="box/control" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            let name=request["params"]["action"].as_str().unwrap_or_default();
+                            let result=if s.allowed && s.current==id && s.record.is_some(){
+                                crate::host::action(&mut s.shield,name)
+                            }else{Err(anyhow::anyhow!("请在电脑上允许此手机控制"))};
+                            match result{
+                                Ok(v)=>serde_json::json!({"id":request["id"],"result":v}),
+                                Err(e)=>serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":e.to_string()}})
+                            }
+                        }else{
+                            let Some(v)=protocol::dispatch(&mut phase,&data,&net,&display) else {continue};v
+                        };
                         Message::text(value.to_string())
                     }
                     _=>break

@@ -10,11 +10,11 @@ import logo from "../icons/icon.png"
 import "./style.css"
 
 type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
-type Status={light:boolean;selected?:Adapter;adapters:Adapter[];link:{
+type Status={update?:{label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
  fingerprint:string;connectionId:string;desktopAllowed:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
-type Popup="qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
+type Popup="update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
 function command(action:string){return invoke("control",{action})}
 function clock(n:number){return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,"0")).join(":")}
 function CopyButton({text}:{text:string}){
@@ -49,7 +49,7 @@ function App(){
  const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
  return <main>
   <header className="flex items-center">
-    <img width="33" src={logo}/><b className="brand">Codex Box</b><span className="version">0.2.0</span>
+    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:"0.3.0 · 更新"}</button>
     <div className="grow"/>
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
     <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
@@ -61,7 +61,7 @@ function App(){
       <div className={'state '+(running?"ready":"")}><i/>{l.streaming?"远程控制中":running?"服务运行中":"服务未运行"}</div>
       <h1>{headline}</h1><p>{desc}</p>
       <button className={'btn '+(running?"soft":"primary")} disabled={!n} onClick={()=>confirm("toggle")}><Power size={15}/>{running?"暂停服务":"开启服务"}</button>
-      {l.online&&<button className={"btn ml-3 "+(l.desktopAllowed?"stop":"primary")} onClick={()=>l.desktopAllowed?command("desktop-off"):popup(`desktop-on ${l.connectionId}`)}><MonitorSmartphone size={16}/>{l.desktopAllowed?"停止并撤销控制":"允许电脑控制"}</button>}
+      {(l.online||l.desktopAllowed)&&<button className={"btn ml-3 "+(l.desktopAllowed?"stop":"primary")} onClick={()=>l.desktopAllowed?command("desktop-off"):popup(`desktop-on ${l.connectionId}`)}><MonitorSmartphone size={16}/>{l.desktopAllowed?"停止并撤销控制":"允许电脑控制"}</button>}
     </div><Devices online={l.online}/>
   </section>
   <div className="cols">
@@ -69,7 +69,7 @@ function App(){
       <div className="row"><h2><Smartphone/> {paired?"已配对设备":"连接手机"}</h2>{running&&<button className="link" onClick={()=>confirm("renew")}>{paired?<Unplug size={15}/>:<RotateCw size={14}/>}{paired?"解除配对":"刷新口令"}</button>}</div>
       {paired?<><div className="session"><div className="phone"><Smartphone size={25}/></div><div><b>Android</b><p className="mono">{l.bound}</p></div><span className={'pill '+(l.online?"green":"")}>{l.online?"在线":"离线"}</span></div>
       <div className="row stats"><div>心跳确认<strong>{l.checks} 次</strong></div><div>往返延迟<strong>{l.latency==null?"—":l.latency+" ms"}</strong></div><div>本次连接<strong>{l.online?clock(l.uptime):"—"}</strong></div></div>
-      <div className="sessionInfo">{!l.online?"重连后需重新允许电脑控制。":l.streaming?"手机可操作主屏幕。可从托盘随时停止共享。":l.desktopAllowed?"已授权，请在手机「遥控」中打开「电脑控制」。":"仅已配对。允许电脑控制后，手机可查看屏幕并操作键鼠。"}</div></>:
+      <div className="sessionInfo">{!l.online?"已记住设备，打开手机应用将自动重连。":l.streaming?"手机可操作主屏幕。可从托盘随时停止共享。":l.desktopAllowed?"已授权，请在手机「遥控」中打开「电脑控制」。":"仅已配对。允许电脑控制后，手机可查看屏幕并操作键鼠。"}</div></>:
       <div className="pair">
        {payload&&<button className="qr" onClick={()=>popup("qr")} title="放大配对二维码"><QRCodeSVG value={payload} size={164} level="M" marginSize={4} fgColor="#101929"/><Expand size={14}/></button>}
        <div className="manual">
@@ -91,17 +91,21 @@ function App(){
   </div>
   <footer className="flex items-center"><LockKeyhole size={14}/><span className="truncate">{l.note||"仅限本地网络"}</span><div className="grow"/><button className="link" onClick={()=>popup("help")}>连接帮助 <ArrowRight size={14}/></button></footer>
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
-    <div className="row"><h2>{modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
-    {modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>
-      <p>手机 {l.bound} 将能查看主屏幕、使用鼠标和键盘，直到本次连接断开。你可以随时从这里或系统托盘撤销权限。</p>
-      <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>允许本次控制</button></div></>:modal==="help"?<>
-      <h3>手机搜不到电脑</h3><p>使用 Codex Box 1.7.0 安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
+    <div className="row"><h2>{modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
+    {modal==="update"?<>
+      <h3>Codex Box 0.3.0</h3><p>{data.update?.label}</p>
+      <p>启动时自动检查私有 GitHub Releases。使用本机 GitHub CLI 登录，更新后程序将重启，保留配对。</p>
+      <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>
+      </>:modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>
+      <p>信任手机 {l.bound} 后，它可以查看主屏幕、控制键鼠、开启防窥、锁定及关闭电脑。重启和断线后仍然有效。可从这里或托盘撤销权限。</p>
+      <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>信任并允许控制</button></div></>:modal==="help"?<>
+      <h3>手机搜不到电脑</h3><p>使用 Codex Box 1.8.0 安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
       <div className="adapter mono select-text">{l.address||"请先开启服务"}{l.address&&<CopyButton text={l.address}/>}</div>
       <h3>输入地址后仍无法连接</h3><p>检查路由器的设备隔离和 Windows 防火墙。查看上方地址末尾的端口（48521 或 48522），连接使用 TCP，搜索使用同端口 UDP。只在可信局域网放行本应用。</p>
       <h3>连接口令和指纹</h3><p>扫码会自动校验证书。手动连接请输入 8 位口令，确认四组指纹一致。请勿分享配对二维码。</p>
-      <h3>电脑控制</h3><p>先在电脑允许本次控制，再进入手机的「电脑控制」。若已提示未授权，请退出控制页后再进入。主连接断开后会撤销权限。</p>
+      <h3>电脑控制</h3><p>先在电脑信任并允许控制，再进入手机的「电脑控制」。若已提示未授权，请退出控制页后再进入。会记住此手机，直到主动撤销。防窥时本机按 Ctrl + Alt + F11 恢复显示。</p>
       <h3>轻量模式</h3><p>开启时会立即收起面板并释放界面进程，最小化或关闭时也会释放。连接仍然保留，单击托盘图标即可重新打开。</p>
-      </>:<><p>远程控制会立即停止。下次连接请重新扫码，或输入新口令并核对指纹。</p>
+      </>:<><p>{modal==="renew"?"删除信任记录并停止远程控制，下次需重新配对。":"本次连接会断开，原配对保持有效。"}</p>
       <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>确认断开</button></div></>}
   </div></div>}
  </main>

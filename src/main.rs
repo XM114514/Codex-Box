@@ -2,10 +2,13 @@
 mod adapters;
 mod core;
 mod desktop;
+mod host;
 mod link;
+mod pairing;
 mod panel;
 mod protocol;
 mod tray;
+mod update;
 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--panel") {

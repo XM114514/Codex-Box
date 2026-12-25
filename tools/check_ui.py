@@ -41,7 +41,7 @@ with sync_playwright() as p:
     pg.screenshot(path=out/"connected.png")
     assert not pg.locator('.qr').count()
     pg.get_by_text("允许电脑控制",exact=True).click()
-    pg.get_by_text("允许本次控制").click()
+    pg.get_by_text("信任并允许控制").click()
     pg.get_by_text("停止并撤销控制").wait_for()
     pg.evaluate("window.testState.link.streaming=true")
     pg.get_by_text("正在共享电脑屏幕").wait_for()

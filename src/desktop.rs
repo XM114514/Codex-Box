@@ -16,17 +16,67 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN,
 
 fn dimensions(w: i32, h: i32, max_width: u32) -> Result<(i32, i32)> {
     ensure!(w > 0 && h > 0, "No monitor");
-    let scale = (max_width.clamp(320, 1600) as f64 / w as f64)
-        .min(1080.0 / h as f64)
+    let scale = (max_width.clamp(320, 3840) as f64 / w as f64)
+        .min((max_width.clamp(320, 3840) as f64 * 9.0 / 16.0) / h as f64)
         .min(1.0);
     Ok((
         ((w as f64 * scale).round() as i32).max(1),
         ((h as f64 * scale).round() as i32).max(1),
     ))
 }
+#[cfg(not(test))]
+unsafe fn paint_cursor(dc: HDC, w: i32, h: i32, sw: i32, sh: i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    unsafe {
+        let mut ci = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut icon = ICONINFO::default();
+        if GetCursorInfo(&mut ci) == 0
+            || ci.flags & CURSOR_SHOWING == 0
+            || GetIconInfo(ci.hCursor, &mut icon) == 0
+        {
+            return;
+        }
+        let mut bitmap = BITMAP::default();
+        let color = !icon.hbmColor.is_null();
+        if GetObjectW(
+            if color { icon.hbmColor } else { icon.hbmMask },
+            size_of::<BITMAP>() as i32,
+            (&mut bitmap as *mut BITMAP).cast(),
+        ) != 0
+        {
+            let x = (ci.ptScreenPos.x - icon.xHotspot as i32) * w / sw;
+            let y = (ci.ptScreenPos.y - icon.yHotspot as i32) * h / sh;
+            DrawIconEx(
+                dc,
+                x,
+                y,
+                ci.hCursor,
+                (bitmap.bmWidth * w / sw).max(1),
+                (bitmap.bmHeight * h / sh / if color { 1 } else { 2 }).max(1),
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+        }
+        if color {
+            DeleteObject(icon.hbmColor);
+        }
+        if !icon.hbmMask.is_null() {
+            DeleteObject(icon.hbmMask);
+        }
+    }
+}
 fn jpeg(data: &[u8], w: i32, h: i32) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(160_000);
     Encoder::new(&mut out, 74).encode(data, w as u16, h as u16, ColorType::Bgra)?;
+    // Keep high-detail 4K frames within the Android transport limit.
+    if out.len() > 4194304 {
+        out.clear();
+        Encoder::new(&mut out, 42).encode(data, w as u16, h as u16, ColorType::Bgra)?;
+    }
     ensure!((4..=4194304).contains(&out.len()), "Frame too large");
     Ok(out)
 }
@@ -69,6 +119,11 @@ fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<Vec<u8>> {
             let ok = !old.is_null()
                 && StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT) != 0
                 && GdiFlush() != 0;
+            #[cfg(not(test))]
+            if ok {
+                paint_cursor(mem, w, h, sw, sh);
+                GdiFlush();
+            }
             let bytes = ok.then(|| {
                 std::slice::from_raw_parts(pixels.cast::<u8>(), (w * h * 4) as usize).to_vec()
             });
@@ -422,7 +477,7 @@ mod tests {
     }
     #[test]
     fn keeps_aspect_ratio() {
-        assert_eq!(dimensions(3840, 2160, 1920).unwrap(), (1600, 900));
+        assert_eq!(dimensions(3840, 2160, 1920).unwrap(), (1920, 1080));
         assert_eq!(dimensions(1080, 1920, 1920).unwrap(), (608, 1080));
         assert!(dimensions(0, 500, 1920).is_err());
     }
