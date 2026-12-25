@@ -3,6 +3,11 @@ on:
   push:
     tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      retry_run:
+        description: "Optional prior tag run with a successful Windows build"
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -10,6 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   windows:
+    if: inputs.retry_run == ''
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -45,15 +51,35 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   publish:
-    if: github.ref_type == 'tag'
+    if: always() && !cancelled() && ((github.ref_type == 'tag' && needs.windows.result == 'success') || (github.ref == 'refs/heads/main' && inputs.retry_run != ''))
     needs: windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
+      - name: Resolve tested version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.retry_run }}
+        run: |
+          set -euo pipefail
+          run=${PREVIOUS:-$GITHUB_RUN_ID}
+          [[ "$run" =~ ^[0-9]+$ ]]
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run")
+          jq -e '.event=="push" and .path==".github/workflows/release.yml"' <<< "$meta"
+          tag=$(jq -r .head_branch <<< "$meta")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(jq -r .head_sha <<< "$meta")
+          [[ "$sha" == "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" ]]
+          echo "BUILD_COMMIT=$sha" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: windows
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.retry_run || github.run_id }}
       - name: Verify signed Android package and publish both clients
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,16 +87,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh repo view "$GH_REPO" --json visibility -q .visibility | grep -x PRIVATE
-          gh release view "$tag" --json isDraft,targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish==$sha'
+          gh release view "$tag" --json isDraft,targetCommitish | jq -e --arg sha "$BUILD_COMMIT" '.isDraft and .targetCommitish==$sha'
           gh release download "$tag" -p 'CodexBox-*.apk'
           apk=(CodexBox-*.apk)
           [[ ${#apk[@]} == 1 && "$apk" =~ ^CodexBox-[0-9]+\.[0-9]+\.[0-9]+\.apk$ ]]
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --print-certs "$apk" > cert.txt
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'; fi
+          echo "Verify APK signature"
+          "$tools/apksigner" verify --print-certs "$apk" | tee cert.txt
+          echo "Verify signer fingerprint"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278' cert.txt
+          echo "Verify package ID and version"
           "$tools/aapt" dump badging "$apk" > meta.txt
           version=${apk#CodexBox-}
           head -1 meta.txt | grep -F "package: name='cn.elaina.codexbox'" | grep -F "versionName='${version%.apk}'"
