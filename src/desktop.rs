@@ -153,18 +153,44 @@ fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<RawFrame> {
 }
 #[cfg(test)]
 fn capture(limit: u32) -> Result<RawFrame> {
-    // Exercise the same DIB/StretchBlt/JPEG path with a private in-memory test card.
+    // Tests always render to private memory, even for the 1080p throughput test.
     unsafe {
+        let (w, h) = if limit >= 1920 {
+            (1920, 1080)
+        } else {
+            (640, 360)
+        };
         let dc = CreateCompatibleDC(null_mut());
         ensure!(!dc.is_null(), "Could not create test DC");
-        let surface = CreateCompatibleBitmap(dc, 640, 360);
+        let surface = CreateCompatibleBitmap(dc, w, h);
         let old = SelectObject(dc, surface);
         let painted = !surface.is_null()
             && !old.is_null()
-            && PatBlt(dc, 0, 0, 640, 360, WHITENESS) != 0
-            && PatBlt(dc, 0, 0, 320, 360, BLACKNESS) != 0;
+            && PatBlt(dc, 0, 0, w, h, WHITENESS) != 0
+            && PatBlt(dc, 0, 0, w / 2, h, BLACKNESS) != 0;
         let result = if painted {
-            copy_frame(dc, 640, 360, limit)
+            copy_frame(dc, w, h, limit).map(|(mut pixels, width, height)| {
+                if width == 1920 {
+                    // One repeatable color pattern, initialized once outside the timed loop.
+                    static CARD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+                    let card = CARD.get_or_init(|| {
+                        let mut data = vec![0u8; 1920 * 1080 * 4];
+                        for (i, p) in data.chunks_exact_mut(4).enumerate() {
+                            let x = i % 1920;
+                            let y = i / 1920;
+                            p.copy_from_slice(&[
+                                (x / 3) as u8,
+                                (y / 4) as u8,
+                                ((x ^ y) / 5) as u8,
+                                255,
+                            ]);
+                        }
+                        data
+                    });
+                    pixels.copy_from_slice(card);
+                }
+                (pixels, width, height)
+            })
         } else {
             Err(anyhow::anyhow!("Test card failed"))
         };

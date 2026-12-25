@@ -237,3 +237,49 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         Ok::<(),anyhow::Error>(())
     }).await.unwrap().unwrap();
 }
+
+#[tokio::test]
+#[ignore = "manual throughput measurement with a synthetic card"]
+async fn loopback_1080p() -> Result<()> {
+    let mut n = crate::adapters::sample();
+    n.ip = Ipv4Addr::LOCALHOST;
+    let server = Service::start_with(n, 0, None).await?;
+    let code = server.snapshot().code;
+    let mut c = connect(&server, &code).await?;
+    let ticket = init(&mut c).await?;
+    server.set_desktop(Some(server.snapshot().connection_id.parse()?));
+    let mut d = request(&server, &code, Some(&ticket)).await?;
+    d.send(Message::text(
+        r#"{"type":"start","codec":"jpeg","maxWidth":1920,"maxFps":60,"cursor":"server"}"#,
+    ))
+    .await?;
+    let mut begin = Instant::now();
+    let mut bytes = 0;
+    for n in 0..125 {
+        let msg = timeout(Duration::from_secs(5), d.next())
+            .await?
+            .context("No frame")??;
+        assert!(msg.is_binary());
+        let data = msg.into_data();
+        if n == 4 {
+            let sof = data
+                .windows(2)
+                .position(|b| b == [0xff, 0xc0])
+                .context("JPEG header")?;
+            assert_eq!(&data[sof + 5..sof + 9], &[4, 56, 7, 128]);
+            begin = Instant::now();
+        }
+        if n >= 5 {
+            bytes += data.len();
+        }
+    }
+    let elapsed = begin.elapsed().as_secs_f64();
+    println!(
+        "1920x1080 synthetic WSS: {:.1} FPS, {:.1} Mbit/s",
+        120.0 / elapsed,
+        bytes as f64 * 8e-6 / elapsed
+    );
+    drop((c, d));
+    server.shutdown().await;
+    Ok(())
+}

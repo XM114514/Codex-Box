@@ -56,6 +56,8 @@
 
 ## 开发与验证
 
+- 运行 `cargo test --release --locked loopback_1080p -- --ignored --nocapture` 进行可复现的 1080p 本机吞吐测试。使用内存测试图和本机 WSS 连接，校验图像尺寸，输出 120 帧的平均帧率和 JPEG 负载速率。测试不访问桌面、手机或真实配对文件。
+
 - 使用 JDK 21 和测试依赖 org.json 20250517 运行离线重置测试。将 jar 放在 .work/deps/json-test.jar 后执行下列命令。测试使用合成响应，不访问真实账号。
 
 ```powershell
