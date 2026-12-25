@@ -189,9 +189,10 @@ def test(pw,proc):
     print("exit OK",flush=True)
 
 # Optional second argument reserves the adapter's primary port to test port fallback.
-with sync_playwright() as pw, socket.socket(socket.AF_INET,socket.SOCK_STREAM) as reserved:
-    if len(sys.argv)>2:reserved.bind((sys.argv[2],48521))
-    proc=start()
-    try:test(pw,proc)
-    finally:
-        if proc.poll() is None:proc.terminate()
+if __name__=='__main__':
+    with sync_playwright() as pw, socket.socket(socket.AF_INET,socket.SOCK_STREAM) as reserved:
+        if len(sys.argv)>2:reserved.bind((sys.argv[2],48521))
+        proc=start()
+        try:test(pw,proc)
+        finally:
+            if proc.poll() is None:proc.terminate()

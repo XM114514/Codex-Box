@@ -1,0 +1,110 @@
+"""Use an isolated Windows profile and simulated Android client, never a real desktop stream."""
+import json, ssl, sys, time, hashlib
+from urllib.parse import urlsplit
+from playwright.sync_api import sync_playwright
+from websockets.sync.client import connect
+from websockets.exceptions import InvalidStatus
+from check_desktop import start, attach, profile
+
+def end(page,proc):
+    page.evaluate("window.__TAURI_INTERNALS__.invoke('control',{action:'quit'})")
+    proc.wait(20)
+
+def client(url,context,password,ticket=None):
+    headers={'Authorization':'Bearer '+password}
+    if ticket is not None:
+        headers['X-Box-Desktop']=ticket
+        url=url.rstrip('/')+'/box/v1/desktop'
+    for attempt in range(3):
+        try:
+            return connect(url,ssl=context,additional_headers=headers,open_timeout=30,close_timeout=2)
+        except (TimeoutError,EOFError,ConnectionResetError):
+            if attempt==2:raise
+            print('retry interrupted handshake',flush=True)
+            time.sleep(2)
+
+def initialize(c,page):
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.8.0'}}}))
+    info=json.loads(c.recv(20))['result']['codexBox']
+    assert info['desktop']=='jpeg-v1'
+    assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
+    assert info['hardware'].get('os')
+    c.send('{"method":"initialized"}')
+    page.get_by_text('手机已连接',exact=True).wait_for()
+    assert c.ping().wait(5)
+    return info
+
+def denied(url,ctx,key,ticket=None):
+    try:
+        with client(url,ctx,key,ticket):
+            raise AssertionError('Invalid credential accepted')
+    except InvalidStatus as e:
+        assert e.response.status_code in (401,403)
+
+def check(pw):
+    proc=start()
+    try:
+        page=attach(pw)
+        time.sleep(6)
+        if '--check-update' in sys.argv[2:]:
+            page.locator('button.version').click()
+            page.get_by_text('已是最新版本',exact=True).wait_for(timeout=30000)
+            page.get_by_role('button',name='关闭',exact=True).last.click()
+            print('automatic update check OK',flush=True)
+        url=page.locator('.netdata .row b').first.inner_text()
+        dest=urlsplit(url)
+        cert=ssl.get_server_certificate((dest.hostname,dest.port),timeout=5)
+        fingerprint=hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest().upper()
+        assert fingerprint.startswith(page.locator('.cert b').inner_text().replace(' ',''))
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.load_verify_locations(cadata=cert)
+        code=''.join(page.locator('.digits span').all_text_contents())
+        with client(url,ctx,code) as c:
+            result=initialize(c,page)
+            token=result['resumeToken']
+            assert len(token)==64
+            page.get_by_text('允许电脑控制',exact=True).click()
+            page.get_by_text('信任并允许控制',exact=True).click()
+            page.get_by_text('停止并撤销控制',exact=True).wait_for()
+            denied(url,ctx,code)
+            assert token.encode() not in (profile/'CodexBox/pair-v1.dat').read_bytes()
+            print('one-time pairing, key protection, host info OK',flush=True)
+        page.get_by_text('等待手机重连',exact=True).wait_for()
+        with client(url,ctx,token) as c:
+            fresh=initialize(c,page)['desktopTicket']
+            assert fresh!=result['desktopTicket']
+            page.get_by_text('停止并撤销控制',exact=True).wait_for()
+            denied(url,ctx,token,result['desktopTicket'])
+            # Complete the desktop handshake, without requesting frames or inputs.
+            with client(url,ctx,token,fresh):
+                pass
+            print('phone process reconnect OK',flush=True)
+        end(page,proc)
+        time.sleep(1)
+        proc=start()
+        time.sleep(6)
+        page=attach(pw)
+        page.get_by_text('等待手机重连',exact=True).wait_for()
+        with client(url,ctx,token) as c:
+            info=initialize(c,page)
+            page.get_by_text('停止并撤销控制',exact=True).wait_for()
+            assert 'resumeToken' not in info
+            assert 'cpu' in info['hardware'] and 'gpu' in info['hardware'], 'Host inventory incomplete'
+            print('PC restart, same cert, persistent consent and inventory OK',flush=True)
+            page.get_by_text('停止并撤销控制').click()
+            page.get_by_text('允许电脑控制',exact=True).wait_for()
+            denied(url,ctx,token,info['desktopTicket'])
+            c.send('{"id":2,"method":"box/control","params":{"action":"normal"}}')
+            assert json.loads(c.recv(4))['error']['code']==-32003
+            page.get_by_text('解除配对',exact=True).click()
+            page.get_by_text('确认断开',exact=True).click()
+            page.get_by_text('等待手机连接',exact=True).wait_for()
+            assert not (profile/'CodexBox/pair-v1.dat').exists()
+            print('revocation and forget OK',flush=True)
+        end(page,proc)
+    finally:
+        if proc.poll() is None:proc.terminate()
+
+if __name__=='__main__':
+    with sync_playwright() as pw:
+        check(pw)
