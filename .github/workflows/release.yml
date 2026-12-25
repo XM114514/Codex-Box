@@ -1,0 +1,79 @@
+name: Build and release Codex Box
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: rustup update stable --no-self-update
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-release-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            windows-release-${{ hashFiles('Cargo.lock') }}-
+            windows-release-
+      - name: Test and build PC
+        shell: pwsh
+        run: |
+          rustup default stable
+          ./build.ps1
+          $ver=(Get-Content tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$ver") {throw 'Tag mismatch'}
+          if ((Get-Item target/release/CodexBox.exe).VersionInfo.ProductVersion -notlike "$ver*") {throw 'EXE version mismatch'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/release/CodexBox.exe
+          if-no-files-found: error
+          retention-days: 3
+  publish:
+    if: github.ref_type == 'tag'
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+      - name: Verify signed Android package and publish both clients
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh repo view "$GH_REPO" --json visibility -q .visibility | grep -x PRIVATE
+          gh release view "$tag" --json isDraft,targetCommitish | jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish==$sha'
+          gh release download "$tag" -p 'CodexBox-*.apk'
+          apk=(CodexBox-*.apk)
+          [[ ${#apk[@]} == 1 && "$apk" =~ ^CodexBox-[0-9]+\.[0-9]+\.[0-9]+\.apk$ ]]
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs "$apk" > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278' cert.txt
+          "$tools/aapt" dump badging "$apk" > meta.txt
+          version=${apk#CodexBox-}
+          head -1 meta.txt | grep -F "package: name='cn.elaina.codexbox'" | grep -F "versionName='${version%.apk}'"
+          sha256sum CodexBox.exe "$apk" > SHA256SUMS.txt
+          gh release upload "$tag" CodexBox.exe SHA256SUMS.txt --clobber
+          gh release edit "$tag" --draft=false --latest
