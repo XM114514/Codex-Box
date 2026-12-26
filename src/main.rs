@@ -1,9 +1,11 @@
 #![windows_subsystem = "windows"]
 mod adapters;
+mod audio;
 mod codex;
 mod core;
 mod desktop;
 mod host;
+mod library;
 mod link;
 mod pairing;
 mod panel;
@@ -14,6 +16,9 @@ mod tray;
 mod update;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--audio-guard") {
+        std::process::exit(audio::guard())
+    }
     if std::env::args().nth(1).as_deref() == Some("--display-guard") {
         std::process::exit(if privacy::guard() { 0 } else { 1 });
     }

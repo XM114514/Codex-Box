@@ -102,6 +102,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 enabled = service.is_none();
                 restart = true
             }
+            "reading-on" | "reading-off" => crate::settings::reading(action == "reading-on"),
             "auto-on" | "auto-off" => crate::settings::startup(&action),
             "sleep-on" | "sleep-off" => power.set(action == "sleep-on"),
             "wake-check" => {
@@ -117,6 +118,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 restart = true
             }
             "unpair" if service.is_some() => {
+                crate::settings::reading(false);
                 if let Some(old) = service.take() {
                     old.shutdown().await
                 }

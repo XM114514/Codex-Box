@@ -209,6 +209,12 @@ public final class Link implements X509TrustManager {
         },1200);
     }
     static void rpc(String method,java.util.function.Consumer<JSONObject> receive){
+        JSONObject params=new JSONObject();
+        try{if(method.equals("box/status"))params.put("identity",true);}catch(Exception ignored){}
+        call(method,params,receive);
+    }
+    static int epoch(){return connectionEpoch;}
+    static void call(String method,JSONObject params,java.util.function.Consumer<JSONObject> receive){
         Object server=live.get();
         final int generation=connectionEpoch;
         try{
@@ -223,8 +229,7 @@ public final class Link implements X509TrustManager {
                 if(m.getName().equals("toString"))return "Status";
                 return unit;
             });
-            JSONObject params=new JSONObject();
-            if(method.equals("box/status"))params.put("identity",true);
+
             server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,method,params,proxy);
         }catch(Exception e){receive.accept(null);}
     }

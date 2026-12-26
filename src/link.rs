@@ -67,6 +67,7 @@ pub struct Status {
 struct Session {
     forgotten: bool,
     record: Option<crate::pairing::Pair>,
+    sound: Option<crate::audio::Sound>,
     shield: Option<crate::privacy::Shield>,
     storage: Option<std::path::PathBuf>,
     start: Instant,
@@ -90,6 +91,7 @@ impl Session {
             start: Instant::now(),
             forgotten: false,
             record: None,
+            sound: None,
             shield: None,
             storage: None,
             secret: format!("{:08}", rand::rng().random_range(0..100_000_000u32)),
@@ -117,6 +119,7 @@ impl Session {
         Ok(())
     }
     fn revoke_desktop(&mut self) {
+        self.sound = None;
         self.shield = None;
         self.allowed = false;
         self.streaming = false;
@@ -316,6 +319,7 @@ impl Service {
             }
         } else {
             s.revoke_desktop();
+            crate::settings::reading(false);
             s.note = "已撤销此手机的控制权限".into();
             if let Some(r) = s.record.as_mut() {
                 r.control = false
@@ -496,6 +500,7 @@ async fn stream_desktop(
     if !revoked.has_changed().unwrap_or(true) {
         let mut s = state.lock().unwrap();
         if s.current == id && s.allowed {
+            s.sound = None;
             s.shield = None;
             s.streaming = false;
             s.note = if result.is_ok() {
@@ -667,6 +672,7 @@ async fn serve(
         (s.current, active.subscribe())
     };
     let (id, mut cancel) = id;
+    let library = Arc::new(Mutex::new(crate::library::Reader::default()));
     let mut beats = interval(HEARTBEAT);
     beats.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut sent = None;
@@ -695,13 +701,37 @@ async fn serve(
                     Some(Message::Close(_))=>{let _=timeout(HELLO,ws.flush()).await;break}
                     Some(Message::Text(data))=>{
                         let request=serde_json::from_str::<serde_json::Value>(&data).unwrap_or_default();
-                        let value=if request["method"]=="box/unpair" && !request["id"].is_null(){
+                        let value=if request["method"]=="box/library" && !request["id"].is_null(){
+                            let permit=||{let s=state.lock().unwrap();s.current==id && s.record.is_some() && s.allowed && crate::settings::can_read()};
+                            let mut result=serde_json::json!({"error":"请在电脑设置中开启「允许控制」和「允许读取对话」"});
+                            if permit(){
+                                let args=request["params"].clone();
+                                let reader=library.clone();
+                                let fetched=tokio::task::spawn_blocking(move||reader.lock().unwrap().request(&args)).await?;
+                                if permit(){result=fetched;}
+                            }
+                            serde_json::json!({"id":request["id"],"result":result})
+                        }else if request["method"]=="box/sound" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            let op=request["params"]["op"].as_str().unwrap_or("");
+                            let result=if s.current!=id || !s.allowed || s.record.is_none()||!s.streaming{
+                                serde_json::json!({"error":"请先进入电脑控制并允许控制"})
+                            }else if op=="stop"{s.sound=None;serde_json::json!({"stopped":true})}
+                            else {
+                                if op=="start" && s.sound.is_none(){s.sound=crate::audio::Sound::start().ok();}
+                                match s.sound.as_mut().and_then(|a|a.pull().ok()){
+                                    Some(data)=>serde_json::json!({"pcm":data}),
+                                    None=>{s.sound=None;serde_json::json!({"error":"电脑音频未就绪，请检查默认扬声器和系统版本"})}
+                                }
+                            };
+                            serde_json::json!({"id":request["id"],"result":result})
+                        }else if request["method"]=="box/unpair" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
                             if s.current==id && s.record.is_some() && s.storage.as_ref().is_some_and(|p|std::fs::remove_file(p).is_ok()){
                                 s.revoke_desktop();
                                 s.record=None;
                                 s.secret.clear();
-                                s.forgotten=true;
+                                crate::settings::reading(false);s.forgotten=true;
                                 serde_json::json!({"id":request["id"],"result":{"removed":true}})
                             }else{serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":"解除失败"}})}
                         }else if request["method"]=="box/display" && !request["id"].is_null(){

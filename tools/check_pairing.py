@@ -8,9 +8,54 @@ from check_desktop import start, attach, profile, env
 
 # Exercise all login modes without reading or writing an actual Codex profile.
 fixture=profile/'synthetic-codex'
-if '--check-login' in sys.argv:
+if '--check-login' in sys.argv or '--check-library' in sys.argv:
     fixture.mkdir()
     env['CODEX_HOME']=str(fixture)
+
+def library_checks(c,page):
+    import sqlite3, base64
+    from pathlib import Path
+    ids=['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb']
+    with sqlite3.connect(fixture/'state_5.sqlite') as db:
+        db.execute("create table threads(id,name,title,first_user_message,updated_at_ms,cwd,archived,is_pinned,project_id,source,thread_source,rollout_path)")
+        db.execute("create table projects(id,name)")
+        for index,key in enumerate(ids):
+            db.execute("insert into threads values(?,?,?,?,?,?,?,?,?,?,?,?)",(key,'local'+str(index),'','',index,str(Path.cwd()),0,0,None,'vscode','user',''))
+    with sqlite3.connect(fixture/'thread_history_1.sqlite') as db:
+        db.execute("create table thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_type,item_json)")
+        db.execute("create table thread_turns(thread_id,turn_id,duration_ms,rollout_byte_offset,status,started_at)")
+        for n in range(40):
+            item={'type':'agentMessage','text':str(n)} if n else {'type':'imageView','path':'icons/icon.png'}
+            db.execute("insert into thread_items values(?,?,?,?,?,?,?)",(ids[0],'turn',str(n),n,n,item['type'],json.dumps(item)))
+        db.execute("insert into thread_items values(?,?,?,?,?,?,?)",(ids[0],'turn','hidden',42,42,'reasoning','{}'))
+    def rpc(op='list',method='box/library',**fields):
+        c.send(json.dumps(dict(method=method,id=133,params=dict(op=op,**fields))))
+        return json.loads(c.recv(6))['result']
+    assert 'error' in rpc()
+    assert 'error' in rpc('start',method='box/sound')
+    page.get_by_title('设置',exact=True).click()
+    switch=page.get_by_role('switch',name='允许读取对话')
+    switch.click()
+    page.locator('[aria-label="允许读取对话"][aria-checked="true"]').wait_for()
+    for account in ['A','B',None]:
+        claims=base64.urlsafe_b64encode(json.dumps(dict(email='test@example.org')).encode()).rstrip(b'=').decode()
+        login=dict(auth_mode='chatgpt',tokens=dict(id_token='test.'+claims+'.example',account_id=account)) if account else dict(auth_mode='apikey')
+        (fixture/'auth.json').write_text(json.dumps(login))
+        data=rpc()
+        assert {i['id'] for i in data['items']}==set(ids)
+        assert data['account']==(dict(email='test@example.org',id=account) if account else None)
+    p=rpc('open',id=ids[0])
+    assert len(p['items'])==32 and p['more']
+    media=p['items'][0]['media'][0]
+    assert base64.b64decode(rpc('media',id=media['id'])['data'])==Path('icons/icon.png').read_bytes()
+    rest=rpc('open',id=ids[0],offset=p['next'])
+    assert len(rest['items'])==8 and rest['items'][-1]['text']=='39' and not rest['more']
+    assert 'error' in rpc('media',id='icons/icon.png')
+    switch.click()
+    page.locator('[aria-label="允许读取对话"][aria-checked="false"]').wait_for()
+    assert 'error' in rpc('media',id=media['id'])
+    page.get_by_title('返回首页',exact=True).click()
+    print('Library grants / identities / 40 items / attachment / audio gate OK',flush=True)
 
 def login_changes(c):
     import base64
@@ -54,7 +99,7 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.2'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.11.0'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','displayOff','privacyScreen'))<=set(info['controls'])
@@ -118,6 +163,7 @@ def check(pw):
             page.get_by_text('允许电脑控制',exact=True).click()
             page.get_by_text('信任并允许控制',exact=True).click()
             page.get_by_text('停止并撤销控制',exact=True).wait_for()
+            if "--check-library" in sys.argv:library_checks(c,page)
             denied(url,ctx,code)
             assert token.encode() not in (profile/'CodexBox/pair-v1.dat').read_bytes()
             print('one-time pairing, key protection, host info OK',flush=True)

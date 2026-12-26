@@ -1,0 +1,52 @@
+"""Exercise the packaged offline reader with synthetic records, without accessing a user account."""
+from pathlib import Path
+from urllib.parse import urlparse,parse_qs
+import json
+from playwright.sync_api import sync_playwright
+root=Path('.work/android/base/assets/reader')
+out=Path('output/playwright')
+out.mkdir(parents=True,exist_ok=True)
+def serve(route):
+    u=urlparse(route.request.url)
+    assert u.netloc=='reader.invalid'
+    if u.path=='/api':
+        args=parse_qs(u.query)
+        op=args['op'][0]
+        if op=='list':
+            data=dict(chat=True,items=[dict(title='远控与隐私屏保',id='A2',project='Codex Box',time=1798251010000),dict(title='整理镜头与材质',project='Blender',id='B2',time=1798235010000)])
+        elif op=='chat':
+            data=dict(items=[dict(title='周末旅行清单',id='A',cloud=True,project='ChatGPT',time=1798244010000)])
+        elif args['offset'][0]=='0':
+            data=dict(items=[dict(turn='a',key=1,kind='userMessage',settings=dict(model='Astra',effort='high'),duration=84000,text='帮我核对远控连接和音频传输。'),dict(turn='a',key=2,kind='commandExecution',label='cargo test --release',text='Tests passed',exit=0),dict(turn='a',key=3,kind='fileChange',changes=[dict(path='src/audio.rs',diff='+sample\n-a')])],next=4,more=True)
+        else:
+            data=dict(items=[dict(turn='a',key=4,kind='agentMessage',text='### 连接测试\n\n|项目|状态|\n|---|---|\n|音频|正常|\n\n采样率 $f_s=48000$ Hz。\n\n```mermaid\nflowchart LR\nA[电脑] --> B[手机]\n```\n\n<img src=x onerror=alert(1)>',media=[dict(mime='image/png',size=38000,id='pic')])],next=5,more=False)
+        route.fulfill(json=data)
+    elif u.path=='/media/pic': route.fulfill(path='icons/icon.png',content_type='image/png')
+    else:
+        file=root/u.path[1:]
+        if not file.is_file():route.abort()
+        else:route.fulfill(path=file,content_type='text/javascript' if file.suffix=='.js' else None)
+with sync_playwright() as p:
+    b=p.chromium.launch(channel='msedge',headless=True)
+    page=b.new_page(viewport={'width':393,'height':852})
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.route('**/*',serve)
+    page.goto('https://reader.invalid/index.html?dark=true')
+    page.locator('.row').nth(2).wait_for(timeout=8000)
+    page.screenshot(path=out/'conversations.png')
+    page.get_by_text('Codex',exact=True).first.click()
+    assert page.locator('.row').count()==2
+    page.locator('#search').fill('屏保')
+    assert page.locator('.row').count()==1
+    page.locator('.row').first.click()
+    page.locator('.diagram svg').first.wait_for(timeout=15000)
+    assert page.locator('.katex').count() and page.locator('table').count()==1
+    assert page.locator('article img').count()==0
+    page.screenshot(path=out/'thread.png')
+    page.locator('.media').click()
+    page.locator("#viewer img").wait_for()
+    assert page.locator("#viewer img").evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+    assert not errors,errors
+    print("reader OK: 3 rows, filters, pagination, math, diagrams, table, image, sanitization")
+    b.close()

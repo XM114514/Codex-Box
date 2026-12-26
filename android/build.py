@@ -12,7 +12,7 @@ android = sdk/'platforms/android-35/android.jar'
 apktool=os.environ.get('APKTOOL_JAR',r'D:\Program\Code\reverse\apktool\apktool.jar')
 build=root/'.work/android'
 build.mkdir(parents=True,exist_ok=True)
-dist=root/'release'/'0.4.3'
+dist=root/'release'/'0.5.0'
 dist.parent.mkdir(exist_ok=True)
 dist.mkdir(exist_ok=True)
 zxing=root/'.work/deps/zxing.jar'
@@ -38,7 +38,7 @@ def edit(path,pairs):
 edit(work/'AndroidManifest.xml',[
     ('<application ', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><uses-permission android:name="android.permission.CAMERA"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>\n    <application '),
     ('</application>','<provider android:name="box.mobile.PackageFile" android:authorities="cn.elaina.codexbox.update" android:exported="false" android:grantUriPermissions="true"/><activity android:name="box.mobile.ScanActivity" android:screenOrientation="portrait" android:exported="false"/>\n    </application>')])
-edit(work/'apktool.yml',[('versionCode: 11','versionCode: 18'),('versionName: 1.6.4','versionName: 1.10.2')])
+edit(work/'apktool.yml',[('versionCode: 11','versionCode: 19'),('versionName: 1.6.4','versionName: 1.11.0')])
 smali=work/'smali/cn/elaina/codexbox'
 def before(old,new):return (old,new+'\n\n    '+old)
 def escape(text):return text.encode('unicode_escape').decode('ascii')
@@ -66,7 +66,7 @@ edit(smali/'DesktopPipe.smali',[
     before('invoke-virtual {v1}, Lokhttp3/Request$Builder;->build()Lokhttp3/Request;',
            'invoke-static {v1}, Lbox/mobile/Link;->desktop(Ljava/lang/Object;)V')])
 for name in ['MainActivity.smali','AppServer$connect$1.smali']:
-    edit(smali/name,[('"1.6.4"','"1.10.2"')])
+    edit(smali/name,[('"1.6.4"','"1.11.0"')])
 edit(smali/'ConsoleActivity.smali',[
     before('invoke-virtual {v0}, Lcn/elaina/codexbox/AppServer;->resume()V',
         'invoke-static {p0, v0}, Lbox/mobile/Link;->start(Landroid/app/Activity;Ljava/lang/Object;)V'),
@@ -110,7 +110,15 @@ assert escape("扫描局域网电脑") not in short
 edit(main,[(dev,short)])
 edit(smali/'ConsoleActivity.smali',[
     ('.line 775\n    invoke-virtual/range {p0 .. p0}, Lcn/elaina/codexbox/ConsoleActivity;->getDeveloperMode()Z\n\n    move-result v0', '.line 775\n    const/4 v0, 0x0'),
-    (escape('电脑端的 Codex 尚未启动'),'暂未开放 Codex 会话管理')])
+    (escape('电脑端的 Codex 尚未启动'),'请先连接电脑'),
+    ('.method private final openManager()V\n    .locals 18',
+     """.method private final openManager()V
+    .locals 18
+    invoke-static/range {p0 .. p0}, Lbox/mobile/Options;->manager(Landroid/app/Activity;)Z
+    move-result v0
+    if-eqz v0, :box_legacy_manager
+    return-void
+    :box_legacy_manager""")])
 edit(smali/'ConsoleActivity.smali',[
     (escape('只更改电脑端的显示，手机可继续操作。离线时由电脑恢复显示，未确认前请留意实体屏幕。'),
      '请先进入电脑控制。关闭显示器需要支持 DDC/CI 的单台外接屏。退出控制自动恢复，也可在电脑按 Ctrl + Alt + F11。'),
@@ -154,8 +162,40 @@ edit(smali/'DesktopPipe$start$1.smali',[
     ('const-string v2, "client"','const-string v2, "server"')])
 edit(smali/'DesktopPane.smali',[('const-wide/32 v6, 0x400000','const-wide/32 v6, 0x800000')])
 edit(smali/'DesktopSurface.smali',[('if-eqz v17, :cond_d\n\n    .line 703','goto :cond_d\n\n    .line 703')])
-classes=build/'java1102'
-dex=build/'dex1102'
+# Both the picker and the persisted preference use the same allow-list.
+for path,regs in [(main,"v1, v2, v3, v4"),(smali/"Vault.smali","v8, v9, v10, v11")]:
+    edit(path,[("filled-new-array {"+regs+"}, [Ljava/lang/Integer;",
+                "invoke-static {}, Lbox/mobile/Remote;->intervals()[Ljava/lang/Integer;")])
+edit(main,[
+    before("if-eqz v5, :cond_e\n\n    .line 355",
+           """if-eqz v5, :box_meter
+    invoke-virtual {v5}, Lcn/elaina/codexbox/Window;->getUsed()Ljava/lang/Double;
+    move-result-object v0
+    invoke-static {v0}, Lbox/mobile/Remote;->full(Ljava/lang/Double;)Z
+    move-result v0
+    if-eqz v0, :box_meter
+    const-string v0, ""
+    move-object/from16 v1, p7
+    invoke-virtual {v2, v1, v0}, Lcn/elaina/codexbox/MainActivity;->refreshText(Landroid/widget/TextView;Ljava/lang/String;)V
+    goto :goto_9
+    :box_meter""")])
+edit(smali/'ConsoleActivity.smali',[
+    ('.method private final doControl(Lcn/elaina/codexbox/HostAction;)V\n    .locals 17',
+     """.method private final doControl(Lcn/elaina/codexbox/HostAction;)V
+    .locals 17
+    invoke-static/range {p0 .. p1}, Lbox/mobile/Remote;->control(Landroid/app/Activity;Ljava/lang/Object;)Z
+    move-result v0
+    if-eqz v0, :box_original
+    return-void
+    :box_original"""),
+    (escape("状态未确认"),"等待电脑状态"),
+    before('.line 353\n    invoke-direct {p0}, Lcn/elaina/codexbox/ConsoleActivity;->getModes()Ljava/util/List;',
+           'invoke-static {p0, v11, v10}, Lbox/mobile/Remote;->privacy(Landroid/app/Activity;Landroid/widget/LinearLayout;Landroid/app/Dialog;)V'),
+    ('请先进入电脑控制。关闭显示器需要支持 DDC/CI 的单台外接屏。退出控制自动恢复，也可在电脑按 Ctrl + Alt + F11。',
+     '开启防窥将自动进入电脑控制。关闭显示器需单屏支持 DDC/CI。退出控制或按 Ctrl + Alt + F11 恢复。')])
+run("node","android/pack.mjs",work/"assets"/"reader")
+classes=build/'java1110'
+dex=build/'dex1110'
 for d in (classes,dex):d.mkdir(exist_ok=True)
 run('javac','--release','8','-encoding','UTF-8','-classpath',str(android)+os.pathsep+str(zxing),'-d',classes,*sorted((root/'android').glob('*.java')))
 run('java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',android,'--output',dex,zxing,*sorted(classes.rglob('*.class')))
@@ -167,15 +207,17 @@ pw=build/'local-password'
 if not key.exists():
     pw.write_text(secrets.token_hex(32))
     run('keytool','-genkeypair','-keyalg','RSA','-keysize',3072,'-alias','alpha','-keystore',key,'-storepass:file',pw,'-dname','CN=Codex Box local alpha','-validity',3650)
-out=dist/'CodexBox-1.10.2.apk'
+out=dist/'CodexBox-1.11.0.apk'
 sign=['java','-jar',tools/'lib/apksigner.jar']
 run(*sign,'sign','--v4-signing-enabled','false','--ks',key,'--ks-pass','file:'+str(pw),'--out',out,build/'aligned.apk')
 run(*sign,'verify','--verbose',out)
 meta=subprocess.check_output([str(tools/'aapt.exe'),'dump','badging',str(out)]).decode('utf-8','replace')
-assert "name='cn.elaina.codexbox' versionCode='18' versionName='1.10.2'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
+assert "name='cn.elaina.codexbox' versionCode='19' versionName='1.11.0'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
 assert "name='android.permission.CAMERA'" in meta
 with zipfile.ZipFile(out) as apkfile:
     assert b'Lbox/mobile/Link;' in apkfile.read('classes.dex')
+    assert b'Lbox/mobile/Remote;' in apkfile.read('classes.dex')
+    for file in ['index.html','reader.js','reader.css']:assert apkfile.getinfo('assets/reader/'+file).file_size>0
     extension=apkfile.read('classes2.dex')
     assert b'Landroid/app/AlertDialog;' not in extension
     for part in [b'Lbox/mobile/ScanActivity;',b'Lbox/mobile/Sheet;',b'Lbox/mobile/DeviceCard;',b'pauseBox',b'box/unpair',b'CBW1',b'Lbox/mobile/Forecast;',b'Lbox/mobile/Avatar;',b'Lbox/mobile/Portraits;',b'https://chatgpt.com/backend-api/me',b'boxCredit',b'initialHomeSummary',b'box/display']:

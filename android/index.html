@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>对话</title><link rel="stylesheet" href="/reader.css"><script type="module" src="/reader.js"></script></head>
+<body>
+<header><button id="back" aria-label="返回">‹</button><strong id="title">对话</strong><button id="refresh" aria-label="刷新">↻</button></header>
+<main id="inbox"><label class="search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><input type="search" placeholder="搜索对话或项目" id="search"></label>
+<nav><button data-filter="all" class="on">全部</button><button data-filter="local">Codex</button><button data-filter="cloud">Chat</button><button data-filter="archive">归档</button></nav>
+<select id="projects" aria-label="筛选项目"><option value="">全部项目</option></select>
+<div id="notice" role="status"></div><section id="list"></section></main>
+<main hidden id="detail"><section id="history"></section><p id="state" role="status"></p><button id="bottom" aria-label="跳至最新">↓</button></main>
+<aside hidden id="viewer"><div><button id="dismiss">关闭</button><a id="download">保存到手机</a></div><section></section></aside>
+</body></html>

@@ -31,6 +31,8 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
             | "renew"
             | "unpair"
             | "auto-on"
+            | "reading-on"
+            | "reading-off"
             | "auto-off"
             | "sleep-on"
             | "sleep-off"

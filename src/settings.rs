@@ -86,6 +86,13 @@ $armed=if($LASTEXITCODE -eq 0){$devices -contains $nic.InterfaceDescription}
 fn file() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("CodexBox/keep-awake"))
 }
+static READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn reading(enabled: bool) {
+    READ.store(enabled, std::sync::atomic::Ordering::Release);
+}
+pub fn can_read() -> bool {
+    READ.load(std::sync::atomic::Ordering::Acquire)
+}
 pub struct Power {
     on: bool,
     failed: bool,
@@ -123,7 +130,7 @@ impl Power {
         self.failed = false;
     }
     pub fn snapshot(&self) -> Value {
-        json!({"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
+        json!({"reading":can_read(),"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
     }
 }
 fn apply(on: bool) -> bool {

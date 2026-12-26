@@ -122,6 +122,20 @@ public class BindingTest {
     }
     public static void main(String[] args)throws Exception{
         Activity phone=new Activity();
+        assert Remote.full(0.0)&&!Remote.full(0.001)&&!Remote.full(null);
+        assert java.util.Arrays.asList(Remote.intervals()).equals(java.util.Arrays.asList(1,2,3,10,15,60,300));
+        JSONObject who=new JSONObject().put("email","a@example.org").put("id","A");
+        assert Cloud.matches(who,"a@example.org","A");
+        assert !Cloud.matches(who,"a@example.org","B")&&!Cloud.matches(who,"b@example.org","A");
+        JSONObject path=new JSONObject();
+        for(String name:new String[]{"old","latest","other"}){
+            path.put(name,new JSONObject().put("parent",name.equals("latest")?"old":"").put("message",new JSONObject()
+              .put("id",name).put("author",new JSONObject().put("role",name.equals("old")?"user":"assistant"))
+              .put("content",new JSONObject().put("parts",new org.json.JSONArray().put(name)))));
+        }
+        org.json.JSONArray msgs=Cloud.messages(new JSONObject().put("mapping",path).put("current_node","latest")).getJSONArray("items");
+        assert msgs.length()==2&&msgs.getJSONObject(0).getString("text").equals("old")&&msgs.getJSONObject(1).getString("text").equals("latest");
+        System.out.println("Full quota / intervals / Chat identity and active branch OK");
         Server first=new Server();
         Link.start(phone,first);
         assert !Link.bound() && first.opens==0;
@@ -199,7 +213,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1102"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1110"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

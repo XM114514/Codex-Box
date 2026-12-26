@@ -11,7 +11,7 @@ import "./style.css"
 
 type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
 type Wake={ip?:string;mac?:string;magic?:boolean;armed?:boolean;shutdown?:boolean;ethernet?:boolean;error?:boolean;busy?:boolean}
-type Status={settings?:{awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
+type Status={settings?:{reading:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
  fingerprint:string;connectionId:string;desktopAllowed:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
@@ -55,7 +55,7 @@ function App(){
  const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
  return <main>
   <header className="flex items-center">
-    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.4.3 · 最新":"0.4.3 · 更新"}</button>
+    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.5.0 · 最新":"0.5.0 · 更新"}</button>
     <div className="grow"/>
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
     <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
@@ -72,6 +72,8 @@ function App(){
       <Switch.Root aria-label="登录后自动启动" className="switch" disabled={prefs?.startup.busy} checked={!!prefs?.startup.enabled} onCheckedChange={v=>command(v?"auto-on":"auto-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>防止电脑休眠</b><p>{prefs?.failed?"设置失败，请检查本地目录权限":"仅在运行时阻止自动睡眠，允许息屏"}</p></div>
       <Switch.Root aria-label="防止电脑休眠" className="switch" checked={!!prefs?.awake} onCheckedChange={v=>command(v?"sleep-on":"sleep-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <div className="prefrow"><div><b>允许读取对话</b><p>仅限已授权手机，含本机全部项目和媒体。退出程序后关闭</p></div>
+        <Switch.Root aria-label="允许读取对话" className="switch" checked={!!prefs?.reading} onCheckedChange={on=>command(on?"reading-on":"reading-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许控制</b><p>{l.desktopAllowed?"允许已绑定的手机控制电脑":l.online?"开启前需确认授权范围":"请先连接已绑定的手机"}</p></div>
       <Switch.Root aria-label="允许控制" className="switch" disabled={!l.online&&!l.desktopAllowed} checked={!!l.desktopAllowed} onCheckedChange={v=>v?popup(`desktop-on ${l.connectionId}`):command("desktop-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       {paired&&<button className="dangerLink" onClick={()=>popup("renew")}>解除配对</button>}
@@ -121,11 +123,11 @@ function App(){
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
     <div className="row"><h2>{modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
     {modal==="update"?<>
-      <h3>Codex Box 0.4.3</h3><p>{data.update?.label}</p>
+      <h3>Codex Box 0.5.0</h3><p>{data.update?.label}</p>
       <p>启动时自动检查私有 GitHub Releases。使用本机 GitHub CLI 登录，更新后程序将重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>
       </>:modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>
-      <p>信任手机 {l.bound} 后，它可以查看主屏幕、控制键鼠、开启防窥、锁定及关闭电脑。重启和断线后仍然有效。可从这里或托盘撤销权限。</p>
+      <p>信任手机 {l.bound} 后，它可以查看主屏幕、控制键鼠、开启防窥、转播系统声音、锁定及关闭电脑。重启和断线后仍然有效。可从这里或托盘撤销权限。</p>
       <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>信任并允许控制</button></div></>:modal==="help"?<>
       <h3>手机搜不到电脑</h3><p>使用 Codex Box 1.10.2 安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
       <div className="adapter mono select-text">{l.address||"请先开启服务"}{l.address&&<CopyButton text={l.address}/>}</div>

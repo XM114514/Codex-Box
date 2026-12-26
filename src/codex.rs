@@ -91,6 +91,18 @@ fn email(id: &str) -> Option<String> {
     (address.contains('@') && address.len() <= 254 && !address.chars().any(char::is_control))
         .then(|| address.to_owned())
 }
+pub fn library_account(home: &Path) -> Value {
+    let Some(auth) = read_small(home.join("auth.json"))
+        .and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok())
+    else {
+        return Value::Null;
+    };
+    let (login, email) = identity(&auth);
+    let Some(email) = email.filter(|_| login == "chatgpt") else {
+        return Value::Null;
+    };
+    json!({"email":email,"id":auth.pointer("/tokens/account_id").and_then(Value::as_str).unwrap_or("")})
+}
 fn identity(auth: &Value) -> (&'static str, Option<String>) {
     let mode = auth["auth_mode"]
         .as_str()
