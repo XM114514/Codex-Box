@@ -7,7 +7,25 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Runs only after a tap in the selected account's credit details. */
-final class Redeem {
+public final class Redeem {
+    public static String creditId(org.json.JSONObject item){
+        return ResetCredits.first(item,"credit_id","creditId","id");
+    }
+    public static void choice(Activity a,android.widget.LinearLayout panel,Object card,Object coupon){
+        try{
+            if(!(Boolean)coupon.getClass().getMethod("available").invoke(coupon))return;
+            String id=(String)coupon.getClass().getField("boxCredit").get(coupon);
+            if(id==null||id.isEmpty()||id.length()>512)return;
+            Object expiry=read(coupon,"Expiry");
+            String until=expiry instanceof Long?"到期时间  "+new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",java.util.Locale.CHINA)
+                .format(new java.util.Date((Long)expiry*1000L)):"无到期时间";
+            String title=text(coupon,"Title");
+            android.widget.TextView button=Sheet.pill(a,"重置",0x19327cf6,Sheet.BLUE);
+            button.setContentDescription("使用这次重置，"+until);
+            button.setOnClickListener(v->begin(a,card,id,(title.isEmpty()?"所选重置":title)+"\n"+until));
+            Sheet.add(a,panel,button,8);
+        }catch(Exception ignored){}
+    }
     private static final AtomicBoolean busy=new AtomicBoolean();
     private static boolean alive(Activity a){return !a.isDestroyed()&&!a.isFinishing();}
     private static void notice(Activity a,String text){
@@ -33,7 +51,8 @@ final class Redeem {
             }
         }catch(Exception e){notice(a,"请在账号页刷新最新额度");}
     }
-    static void begin(Activity a,Object card){
+    static void begin(Activity a,Object card){begin(a,card,null,"优先使用最早到期的一次");}
+    static void begin(Activity a,Object card,String requested,String labelText){
         if(!busy.compareAndSet(false,true)){notice(a,"请等待上次请求完成");return;}
         try{
             Object account=read(card,"Account");
@@ -46,12 +65,12 @@ final class Redeem {
             notice(a,"正在查询可用重置次数…");
             new Thread(()->{
                 try{
-                    String grant=ResetCredits.select(api,System.currentTimeMillis());
+                    String grant=ResetCredits.select(api,System.currentTimeMillis(),requested);
                     a.runOnUiThread(()->{
                         if(!alive(a)||a.isChangingConfigurations()){busy.set(false);return;}
                         AtomicBoolean submitted=new AtomicBoolean();
                         new Sheet.Builder(a).setOnDismissListener(d->{if(!submitted.get())busy.set(false);}).setTitle("确认使用一次重置？")
-                            .setMessage(identity+"\n\n优先使用最早到期的一次。成功后将扣除一次重置机会，无法撤回。")
+                            .setMessage(identity+"\n\n"+labelText+"\n成功后将扣除一次重置机会，无法撤回。")
                             .setNegativeButton("取消",(dialog,i)->busy.set(false))
                             .setOnCancelListener(d->busy.set(false))
                             .setPositiveButton("确认重置",(dialog,i)->{

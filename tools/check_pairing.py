@@ -24,7 +24,7 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.9.0'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.0'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
@@ -35,6 +35,14 @@ def initialize(c,page):
     c.send('{"id":3,"method":"box/status"}')
     status=json.loads(c.recv(5))['result']
     assert set(status)=={'codexRunning'} and isinstance(status['codexRunning'],bool)
+    if '--check-codex' in sys.argv:
+        assert info['codexRunning'] is True and status['codexRunning'] is True
+        c.send('{"id":4,"method":"box/status","params":{"identity":true}}')
+        detail=json.loads(c.recv(8))['result']
+        assert detail['codexRunning'] is True
+        assert set(detail) <= {'codexRunning','login','email'}
+        assert detail['login'] in ('chatgpt','custom','openai','unknown')
+        print('Codex active · login type:',detail['login'],'· email available:',bool(detail.get('email')),flush=True)
     return info
 
 def denied(url,ctx,key,ticket=None):

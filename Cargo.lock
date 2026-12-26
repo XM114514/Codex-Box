@@ -328,9 +328,10 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "codex-box"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "futures-util",
  "jpeg-encoder",
  "rand",
@@ -344,6 +345,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "toml 1.2.3+spec-1.1.0",
  "tray-icon",
  "windows-sys 0.61.2",
 ]

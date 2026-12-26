@@ -27,7 +27,7 @@ final class ResetCredits {
                 c.setRequestProperty("ChatGPT-Account-Id",account);
                 c.setRequestProperty("OpenAI-Beta","codex-1");
                 c.setRequestProperty("Originator","codex_box");
-                c.setRequestProperty("User-Agent","CodexBox/1.9.0 (Android)");
+                c.setRequestProperty("User-Agent","CodexBox/1.10.0 (Android)");
                 if(body!=null){
                     byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
                     c.setRequestMethod("POST");
@@ -72,11 +72,14 @@ final class ResetCredits {
             return OffsetDateTime.parse(raw).toInstant().toEpochMilli();
         }catch(Exception invalid){return 0;}
     }
-    static String select(Transport api,long now)throws Exception{
+    static String select(Transport api,long now)throws Exception{return select(api,now,null);}
+    static String select(Transport api,long now,String requested)throws Exception{
         Object value=new JSONTokener(api.request(null)).nextValue();
         for(int depth=0;depth<4 && value instanceof JSONObject;depth++){
             JSONObject envelope=(JSONObject)value;
             value=envelope.opt("data");
+            for(String child:new String[]{"rate_limit_reset_credits","rateLimitResetCredits","reset_credits","resetCredits"})
+                if(envelope.optJSONObject(child)!=null){value=envelope.optJSONObject(child);break;}
             for(String key:new String[]{"credits","reset_credits","resetCredits","rate_limit_reset_credits","rateLimitResetCredits","items"}){
                 if(envelope.optJSONArray(key)!=null){value=envelope.optJSONArray(key);break;}
             }
@@ -91,11 +94,11 @@ final class ResetCredits {
                 item.optBoolean("consumed")||item.optBoolean("redeemed")||!item.optBoolean("available",true))continue;
             String id=first(item,"credit_id","creditId","id");
             long until=expiry(first(item,"expires_at","expiresAt","expiration_at","expirationAt"));
-            if(!id.isEmpty()&&id.length()<=512&&until>now&&(selected==null||until<earliest)){
+            if((requested==null||requested.equals(id))&&!id.isEmpty()&&id.length()<=512&&until>now&&(selected==null||until<earliest)){
                 earliest=until;selected=id;
             }
         }
-        if(selected==null)throw new Problem("当前账号没有可用重置次数");
+        if(selected==null)throw new Problem(requested==null?"当前账号没有可用重置次数":"所选重置已失效，请刷新明细。未使用其他次数");
         return selected;
     }
     static String outcome(String raw)throws Exception{

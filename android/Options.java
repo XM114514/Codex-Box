@@ -85,6 +85,6 @@ public final class Options {
     public static int width(){return width;}
     public static int fps(){return fps;}
     public static void reset(Activity a,LinearLayout panel,Object card,boolean demo){
-        if(!demo)button(panel,"使用一次重置",v->Redeem.begin(a,card));
+        if(!demo)button(panel,"快捷重置 · 优先最早到期",v->Redeem.begin(a,card));
     }
 }

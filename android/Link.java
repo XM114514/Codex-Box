@@ -50,17 +50,25 @@ public final class Link implements X509TrustManager {
     static String url(Activity a){
         return online()?endpoint:a.getSharedPreferences("appearance",0).getString("host","待连接");
     }
+    public static String currentStatus(){return running;}
     static void status(TextView view){
-        view.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener(){
+        if(online())view.setText(running);
+        android.view.View.OnAttachStateChangeListener observer=new android.view.View.OnAttachStateChangeListener(){
             final Runnable tick=new Runnable(){
                 public void run(){
                     if(!view.isAttachedToWindow())return;
                     if(view.isShown()&&view.getWindowVisibility()==0){
                         boolean ready=online();
                         long now=android.os.SystemClock.elapsedRealtime();
-                        if(ready&&!waiting&&(now-lastPoll>=5000||lastPoll==0)){
+                        if(ready&&(now-lastPoll>=3000||lastPoll==0)&&(!waiting||now-lastPoll>10000)){
                             lastPoll=now;waiting=true;
-                            rpc("box/status",info->{waiting=false;running=state(info);});
+                            final int generation=connectionEpoch;
+                            rpc("box/status",info->ui.post(()->{
+                                if(generation!=connectionEpoch||lastPoll!=now)return;
+                                waiting=false;
+                                running=state(info);
+                                if(online()&&view.isAttachedToWindow())view.setText(running);
+                            }));
                         }
                         String label=ready?running:"未连接电脑";
                         if(!label.contentEquals(view.getText()))view.setText(label);
@@ -70,7 +78,9 @@ public final class Link implements X509TrustManager {
             };
             public void onViewAttachedToWindow(android.view.View v){view.post(tick);}
             public void onViewDetachedFromWindow(android.view.View v){view.removeCallbacks(tick);}
-        });
+        };
+        view.addOnAttachStateChangeListener(observer);
+        if(view.isAttachedToWindow())observer.onViewAttachedToWindow(view);
     }
     static void pause(Activity a){
         paused=true;connectionEpoch++;
@@ -124,7 +134,18 @@ public final class Link implements X509TrustManager {
         }catch(Exception ex){Toast(a,"配对已移除，请重新打开应用");}
     }
     static String state(JSONObject obj){
-        return obj==null||obj.isNull("codexRunning")?"状态未知":obj.optBoolean("codexRunning")?"已启动":"未启动";
+        if(obj==null||!(obj.opt("codexRunning") instanceof Boolean))return "状态未知";
+        if(!obj.optBoolean("codexRunning"))return "未启动";
+        switch(obj.optString("login","")){
+            case "custom":return "已启动 · 第三方 API (Custom)";
+            case "openai":return "已启动 · OpenAI API";
+            case "chatgpt":
+                String account=obj.optString("email","");
+                Activity a=screen.get();
+                boolean hide=a!=null&&a.getSharedPreferences("appearance",0).getBoolean("private",false);
+                return "已启动 · ChatGPT"+(hide||account.isEmpty()?"":"\n"+account);
+            default:return "已启动";
+        }
     }
     static void rpc(String method,java.util.function.Consumer<JSONObject> receive){
         Object server=live.get();
@@ -141,7 +162,9 @@ public final class Link implements X509TrustManager {
                 if(m.getName().equals("toString"))return "Status";
                 return unit;
             });
-            server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,method,new JSONObject(),proxy);
+            JSONObject params=new JSONObject();
+            if(method.equals("box/status"))params.put("identity",true);
+            server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,method,params,proxy);
         }catch(Exception e){receive.accept(null);}
     }
     public static void start(Activity a,Object server) {

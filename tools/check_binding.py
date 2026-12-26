@@ -68,6 +68,16 @@ public class BindingTest {
         Server first=new Server();
         Link.start(phone,first);
         assert !Link.bound() && first.opens==0;
+        JSONObject state=new JSONObject().put("codex",false).put("codexRunning",true);
+        assert Link.state(state).equals("已启动");
+        assert Link.state(state.put("login","custom")).contains("第三方 API");
+        assert Link.state(state.put("login","openai")).contains("OpenAI API");
+        state.put("login","chatgpt").put("email","user@example.org");
+        assert Link.state(state).contains("user@example.org");
+        phone.getSharedPreferences("appearance",0).edit().putBoolean("private",true).commit();
+        assert !Link.state(state).contains("@");
+        assert Link.state(state.put("codexRunning",false)).equals("未启动");
+        assert Link.state(new JSONObject()).equals("状态未知");
         String original=new JSONObject().put("url","wss://192.168.10.20:48521")
                 .put("token","b".repeat(64)).put("key","c".repeat(80)).toString();
         Vault.record=original;
@@ -99,7 +109,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java190"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1100"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod adapters;
+mod codex;
 mod core;
 mod desktop;
 mod host;

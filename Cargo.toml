@@ -1,6 +1,6 @@
 [package]
 name = "codex-box"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 publish = false
 
@@ -14,6 +14,8 @@ tauri = {version="=2.11.6", features=["wry","custom-protocol"], default-features
 # The checked-in lockfile pairs the menu macros and icon generator with Tauri 2.11.
 tray-icon = { version = "0.21", default-features = false }
 anyhow = "1"
+base64 = "0.22"
+toml = {version="1", default-features=false, features=["parse","serde","std"]}
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rand = "0.9"

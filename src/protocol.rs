@@ -32,13 +32,13 @@ pub fn dispatch(phase: &mut Phase, data: &str, net: &Adapter, display: &str) -> 
             }
             *phase = Phase::AwaitAck;
             json!({"userAgent":concat!("codex-box-pc/",env!("CARGO_PKG_VERSION")),"platformFamily":"windows","platformOs":"windows",
-                "codexBox":{"os":"Windows","display":display,"codex":false,"name":crate::host::computer_name(),"codexRunning":crate::host::codex_running(),
+                "codexBox":{"os":"Windows","display":display,"codex":false,"name":crate::host::computer_name(),"codexRunning":crate::codex::running(),
                   "desktop":"jpeg-v1","controls":["keys","normal","privacyScreen","lock","shutdown"],"restoreOnDisconnect":true,"hardware":crate::host::info(),"ipv4":net.ip,"mac":net.mac,
                   "connection":"wss","version":env!("CARGO_PKG_VERSION")}})
         }
         "initialize" => return Some(fault(id, -32600, "Already initialized")),
         _ if *phase != Phase::Online => return Some(fault(id, -32002, "Not initialized")),
-        "box/status" => json!({"codexRunning":crate::host::codex_running()}),
+        "box/status" => crate::codex::status(m["params"]["identity"] == true),
         "box/ping" => json!({"ok":true}),
         "box/network" => json!({"ipv4":net.ip,"mac":net.mac,"prefix":net.prefix}),
         _ => {

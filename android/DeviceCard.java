@@ -8,11 +8,18 @@ import static box.mobile.Sheet.*;
 
 final class DeviceCard {
     static void render(LinearLayout root,Activity a){
-        if(root.getChildCount()==0||!(root.getChildAt(0) instanceof LinearLayout))return;
-        LinearLayout card=(LinearLayout)root.getChildAt(0);
+        if(root.getChildCount()==0)return;
+        LinearLayout card=null;
+        for(int i=0;i<root.getChildCount();i++){
+            View child=root.getChildAt(i);
+            if(child instanceof LinearLayout && (i==0||contains(child,"连接地址"))){
+                card=(LinearLayout)child;
+                if(contains(child,"连接地址"))break;
+            }
+        }
         boolean ready=Link.online();
         boolean bound=Link.bound();
-        if(bound){
+        if((bound||ready)&&card!=null){
             card.removeAllViews();
             int ink=color(a,"Text",0xff17191d);
             LinearLayout top=new LinearLayout(a);top.setGravity(Gravity.CENTER_VERTICAL);

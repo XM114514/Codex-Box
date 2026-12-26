@@ -14,6 +14,13 @@ public class CheckReset {
         };
         String id=ResetCredits.select(api,1700000000000L);
         assert id.equals("next")&&writes.get()==0;
+        assert ResetCredits.select(api,1700000000000L,"late").equals("late");
+        for(String bad:new String[]{"old","spent","missing",""}){
+            try{ResetCredits.select(api,1700000000000L,bad);throw new AssertionError();}
+            catch(ResetCredits.Problem expected){}
+        }
+        assert ResetCredits.select(b->"{\"rate_limit_reset_credits\":{\"credits\":[{\"id\":\"late\"}]}}",1,"late").equals("late");
+        assert writes.get()==0;
         ResetCredits.consume(api,id);
         assert writes.get()==1;
         for(String code:new String[]{"no_credit","nothing_to_reset","already_redeemed"}){
