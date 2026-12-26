@@ -12,7 +12,8 @@ def shell(*args):
 
 def lookup(label, *, tap=False):
     root=None
-    for _ in range(6):
+    previous=None
+    for _ in range(10):
         time.sleep(.8)
         # The account countdown emits an accessibility event every second. Do not wait for idle.
         root=ET.fromstring(device.dump_hierarchy(compressed=False))
@@ -35,6 +36,10 @@ def lookup(label, *, tap=False):
                 continue
             if label in (attrs.get('text'),attrs.get('content-desc')):
                 if tap:
+                    # Wait for the sheet's slide animation, including slow software rendering.
+                    if previous!=attrs['bounds']:
+                        previous=attrs['bounds']
+                        break
                     x,y,x2,y2=map(int,re.findall(r'\d+',attrs['bounds']))
                     shell('input','tap',(x+x2)//2,(y+y2)//2)
                 print('OK',label,flush=True)
