@@ -25,11 +25,14 @@ public final class CheckMobile {
                 assert next.equals(current.equals(tapped)?"normal":tapped);
             }
         }
+        assert ClipboardSync.valid("复制🫧") && ClipboardSync.valid("a".repeat(8192));
+        assert !ClipboardSync.valid("中".repeat(3000)) && !ClipboardSync.valid("x\0y");
+        assert !ClipboardSync.valid("") && !ClipboardSync.valid(null);
         assert Motion.ENTER.getInterpolation(0f)==0f && Motion.PRESS.getInterpolation(1f)==1f;
         assert Motion.PRESS.getInterpolation(.5f)<.5f && Motion.ENTER.getInterpolation(.5f)>.5f;
         for(String hook:new String[]{"settings","about","spin","privacy"}){
             assert java.lang.reflect.Modifier.isStatic(Mobile.class.getMethod(hook,android.app.Activity.class).getModifiers());
         }
-        System.out.println("Manifest, update suppression, six display transitions, Miuix easing and Kotlin hooks OK");
+        System.out.println("Manifest, update suppression, six display transitions, clipboard limits, Miuix easing and Kotlin hooks OK");
     }
 }

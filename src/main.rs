@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod adapters;
 mod audio;
+mod clipboard;
 mod codex;
 mod core;
 mod desktop;

@@ -12,7 +12,7 @@ import "./style.css"
 type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
 type Wake={ip?:string;mac?:string;magic?:boolean;armed?:boolean;shutdown?:boolean;ethernet?:boolean;error?:boolean;busy?:boolean}
 type Status={settings?:{reading:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
- fingerprint:string;connectionId:string;desktopAllowed:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
+ fingerprint:string;connectionId:string;desktopAllowed:boolean;clipboard?:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
 type Popup="update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
@@ -55,7 +55,7 @@ function App(){
  const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
  return <main>
   <header className="flex items-center">
-    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.5.1 · 最新":"0.5.1 · 更新"}</button>
+    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.5.2 · 最新":"0.5.2 · 更新"}</button>
     <div className="grow"/>
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
     <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
@@ -74,6 +74,8 @@ function App(){
       <Switch.Root aria-label="防止电脑休眠" className="switch" checked={!!prefs?.awake} onCheckedChange={v=>command(v?"sleep-on":"sleep-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许读取对话</b><p>仅限已授权手机，含本机全部项目和媒体。退出程序后关闭</p></div>
         <Switch.Root aria-label="允许读取对话" className="switch" checked={!!prefs?.reading} onCheckedChange={on=>command(on?"reading-on":"reading-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <div className="prefrow"><div><b>同步剪贴板</b><p>{paired?"控制期间双向同步新复制的文本":"配对后可同步电脑和安卓剪贴板"}</p></div>
+      <Switch.Root aria-label="同步剪贴板" className="switch" disabled={!paired} checked={!!l.clipboard} onCheckedChange={v=>command(v?"clipboard-on":"clipboard-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许控制</b><p>{l.desktopAllowed?"允许已绑定的手机控制电脑":l.online?"开启前需确认授权范围":"请先连接已绑定的手机"}</p></div>
       <Switch.Root aria-label="允许控制" className="switch" disabled={!l.online&&!l.desktopAllowed} checked={!!l.desktopAllowed} onCheckedChange={v=>v?popup(`desktop-on ${l.connectionId}`):command("desktop-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       {paired&&<button className="dangerLink" onClick={()=>popup("renew")}>解除配对</button>}
@@ -98,7 +100,7 @@ function App(){
     <article>
       <div className="row"><h2><Smartphone/> {paired?"已配对设备":"连接手机"}</h2>{running&&<button className="link" onClick={()=>paired?page(true):command("renew")}>{paired?<Settings size={15}/>:<RotateCw size={14}/>}{paired?"设备设置":"刷新口令"}</button>}</div>
       {paired?<><div className="session"><div className="phone"><Smartphone size={25}/></div><div><b>Android</b><p className="mono">{l.bound}</p></div><span className={'pill '+(l.online?"green":"")}>{l.online?"在线":"离线"}</span></div>
-      <div className="row stats"><div>心跳确认<strong>{l.checks} 次</strong></div><div>往返延迟<strong>{l.latency==null?"—":l.latency+" ms"}</strong></div><div>本次连接<strong>{l.online?clock(l.uptime):"—"}</strong></div></div>
+      <div className="row stats"><div>控制状态<strong>{!l.online?"离线":l.streaming?"控制中":l.desktopAllowed?"已授权":"未授权"}</strong></div><div>往返延迟<strong>{l.latency==null?"—":l.latency+" ms"}</strong></div><div>本次连接<strong>{l.online?clock(l.uptime):"—"}</strong></div></div>
       <div className="sessionInfo">{!l.online?"已记住设备，打开手机应用将自动重连。":l.streaming?"手机可操作主屏幕。可从托盘随时停止共享。":l.desktopAllowed?"已授权，请在手机「遥控」中打开「电脑控制」。":"仅已配对。允许电脑控制后，手机可查看屏幕并操作键鼠。"}</div></>:
       <div className="pair">
        {payload&&<button className="qr" onClick={()=>popup("qr")} title="放大配对二维码"><QRCodeSVG value={payload} size={164} level="M" marginSize={4} fgColor="#101929"/><Expand size={14}/></button>}
@@ -123,7 +125,7 @@ function App(){
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
     <div className="row"><h2>{modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
     {modal==="update"?<>
-      <h3>Codex Box 0.5.1</h3><p>{data.update?.label}</p>
+      <h3>Codex Box 0.5.2</h3><p>{data.update?.label}</p>
       <p>启动时自动检查GitHub Releases。使用本机 GitHub CLI 登录，更新后程序将重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>
       </>:modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>

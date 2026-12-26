@@ -44,6 +44,25 @@ def hooks(smali, edit, escape):
                              ('横屏启动 · 虚拟鼠标与键盘','远程桌面、鼠标与键盘'),('WRRY','My PC')]:
             data = data.replace(escape(source), dest).replace(source, dest)
         file.write_text(data, encoding='utf8')
+    def insert_after(path,signature,line,addition):
+        text=path.read_text(encoding="utf8")
+        body=text.split(signature+'\n')[1].split('.end method')[0]
+        assert body.count(line)==1, (path,signature,line)
+        edit(path,[(body,body.replace(line,line+'\n    '+addition))])
+    insert_after(main,'.method private final content()V',
+        'invoke-virtual {v3, v2}, Landroid/widget/ScrollView;->post(Ljava/lang/Runnable;)Z',
+        'invoke-static/range {p0 .. p0}, Lbox/mobile/Bar;->attach(Landroid/app/Activity;)V')
+    insert_after(smali/'GlassContent.smali','.method protected dispatchDraw(Landroid/graphics/Canvas;)V',
+        'iget-object v2, v1, Lcn/elaina/codexbox/GlassContent;->source:Landroid/graphics/RenderNode;\n\n    invoke-virtual {v0, v2}, Landroid/graphics/Canvas;->drawRenderNode(Landroid/graphics/RenderNode;)V',
+        'invoke-static {v1, v0, v2}, Lbox/mobile/Bar;->backdrop(Landroid/view/View;Landroid/graphics/Canvas;Ljava/lang/Object;)V')
+    insert_after(console,'.method private final openDesktop()V',
+        'invoke-virtual {v2, v3, v4}, Landroid/widget/FrameLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V',
+        'invoke-static {p0, v3}, Lbox/mobile/ClipboardSync;->start(Landroid/app/Activity;Landroid/view/View;)V')
+    edit(console,[
+        ('invoke-static {p1, p2, p3, p4}, Lcn/elaina/codexbox/ConsoleActivity;->doControl$submit(ZLcn/elaina/codexbox/ConsoleActivity;Lcn/elaina/codexbox/Computer;Lcn/elaina/codexbox/HostAction;)V',
+         'invoke-static {p1, p2, p3, p4}, Lbox/mobile/Mobile;->shutdown(ZLandroid/app/Activity;Ljava/lang/Object;Ljava/lang/Object;)V'),
+        (escape('确认关机'),'继续'),
+    ])
     colors = smali / 'Colors.smali'
     colors.write_text(re.sub(r'\.field private final (blue|primary|ice|control|line|surface|card|text|second):I',
                              r'.field private \1:I', colors.read_text(encoding='utf8')), encoding='utf8')
@@ -58,7 +77,7 @@ def compile_ui(root, android, zxing, build, run):
         ('easing','https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.8.3/animation-core-android-1.8.3.aar',
          '24a964ca12d87a5e0cb15a084ec80a7da5588e49ed2a7195c4a640916bc08917',
          ['androidx/compose/animation/core/Easing.class'])]
-    classes = build / 'java1120'
+    classes = build / 'java1130'
     if classes.exists():
         if classes.resolve().parent != build.resolve() or classes.is_symlink():
             raise ValueError('Unexpected class output path')

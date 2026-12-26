@@ -213,6 +213,11 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         assert!(c.next().await.unwrap()?.to_text()?.contains("-32003"));
         assert!(!serde_json::to_string(&server.snapshot())?.contains(token));
         assert!(connect(&server,&first.code).await.is_err());
+        assert!(!server.snapshot().clipboard);
+        server.set_clipboard(true);
+        assert!(server.snapshot().clipboard);
+        c.send(Message::text(r#"{"method":"box/clipboard","params":{"put":"c2FtcGxl"},"id":38}"#)).await?;
+        assert!(c.next().await.unwrap()?.to_text()?.contains("\"enabled\":false"));
         server.set_desktop(Some(server.snapshot().connection_id.parse()?));
         drop(c);
         server.shutdown().await;
@@ -221,7 +226,9 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         assert!(server.snapshot().code.is_empty());
         let mut c=connect(&server,token).await?;
         let ticket=init(&mut c).await?;
-        assert!(server.snapshot().desktop_allowed);
+        assert!(server.snapshot().desktop_allowed && server.snapshot().clipboard);
+        c.send(Message::text(r#"{"method":"box/clipboard","params":{},"id":39}"#)).await?;
+        assert!(c.next().await.unwrap()?.to_text()?.contains("\"enabled\":false"));
         c.send(Message::text(r#"{"method":"box/display","id":41}"#)).await?;
         let status:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
         assert_eq!(status["result"]["displayMode"],"normal");
@@ -235,8 +242,10 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         c.send(Message::text(r#"{"method":"box/control","params":{"action":"normal"},"id":6}"#)).await?;
         assert!(c.next().await.unwrap()?.to_text()?.contains("accepted"));
         server.set_desktop(None);
+        assert!(!server.snapshot().clipboard);
         server.shutdown().await;
         let server=Service::start_with(net,0,Some(file.clone())).await?;
+        assert!(!server.snapshot().clipboard);
         let mut c=connect(&server,token).await?;
         let ticket=init(&mut c).await?;
         assert!(request(&server,token,Some(&ticket)).await.is_err());

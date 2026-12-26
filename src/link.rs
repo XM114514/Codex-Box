@@ -53,6 +53,7 @@ pub struct Status {
     pub fingerprint: String,
     pub connection_id: String,
     pub desktop_allowed: bool,
+    pub clipboard: bool,
     pub streaming: bool,
     pub code: String,
     pub seconds: u64,
@@ -69,6 +70,7 @@ struct Session {
     record: Option<crate::pairing::Pair>,
     sound: Option<crate::audio::Sound>,
     shield: Option<crate::privacy::Shield>,
+    clipboard: crate::clipboard::Bridge,
     storage: Option<std::path::PathBuf>,
     start: Instant,
     secret: String,
@@ -93,6 +95,7 @@ impl Session {
             record: None,
             sound: None,
             shield: None,
+            clipboard: Default::default(),
             storage: None,
             secret: format!("{:08}", rand::rng().random_range(0..100_000_000u32)),
             bound: None,
@@ -123,6 +126,7 @@ impl Session {
         self.shield = None;
         self.allowed = false;
         self.streaming = false;
+        self.clipboard = Default::default();
         self.revoke.send_modify(|v| *v = v.wrapping_add(1));
     }
     fn accepts_desktop(&self, ip: Ipv4Addr, ticket: &[u8]) -> bool {
@@ -304,6 +308,19 @@ impl Service {
         let _ = self.stop.send(true);
         let _ = self.worker.await;
     }
+    pub fn set_clipboard(&self, enable: bool) {
+        let mut s = self.session.lock().unwrap();
+        if let Some(record) = s.record.as_mut() {
+            record.clipboard = enable;
+            s.clipboard = Default::default();
+            if s.persist().is_err() {
+                if let Some(record) = s.record.as_mut() {
+                    record.clipboard = false;
+                }
+                s.note = "剪贴板设置无法保存，已停止同步".into();
+            }
+        }
+    }
     pub fn set_desktop(&self, consent: Option<u64>) {
         let mut s = self.session.lock().unwrap();
         if let Some(id) = consent {
@@ -322,6 +339,7 @@ impl Service {
             crate::settings::reading(false);
             s.note = "已撤销此手机的控制权限".into();
             if let Some(r) = s.record.as_mut() {
+                r.clipboard = false;
                 r.control = false
             }
             if s.persist().is_err() {
@@ -347,6 +365,7 @@ impl Service {
         }
         out.desktop_allowed = s.allowed || s.record.as_ref().is_some_and(|r| r.control);
         out.streaming = s.streaming;
+        out.clipboard = s.record.as_ref().is_some_and(|r| r.clipboard);
         out.latency = s.latency;
         out.uptime = s.connected.map_or(0, |t| t.elapsed().as_secs());
         out.note = s.note.clone();
@@ -432,6 +451,7 @@ async fn stream_desktop(
             s.current == id && s.allowed && !s.streaming && !revoked.has_changed()?,
             "Permission expired"
         );
+        s.clipboard = Default::default();
         s.streaming = true;
         s.note = "手机正在查看主屏幕，可操作键盘和鼠标".into();
     }
@@ -503,6 +523,7 @@ async fn stream_desktop(
             s.sound = None;
             s.shield = None;
             s.streaming = false;
+            s.clipboard = Default::default();
             s.note = if result.is_ok() {
                 "已停止传输，本次连接仍允许远控"
             } else {
@@ -649,6 +670,7 @@ async fn serve(
                 key: credentials.1.clone(),
                 token: token.clone(),
                 control: false,
+                clipboard: false,
             });
             if let Err(err) = s.persist() {
                 s.record = None;
@@ -710,6 +732,12 @@ async fn serve(
                                 let fetched=tokio::task::spawn_blocking(move||reader.lock().unwrap().request(&args)).await?;
                                 if permit(){result=fetched;}
                             }
+                            serde_json::json!({"id":request["id"],"result":result})
+                        }else if request["method"]=="box/clipboard" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            let result=if s.current==id && s.allowed && s.streaming && s.record.as_ref().is_some_and(|r|r.clipboard){
+                                s.clipboard.exchange(&request["params"])
+                            }else{serde_json::json!({"enabled":false})};
                             serde_json::json!({"id":request["id"],"result":result})
                         }else if request["method"]=="box/sound" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();

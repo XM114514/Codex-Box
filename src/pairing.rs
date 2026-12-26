@@ -17,6 +17,8 @@ pub struct Pair {
     pub key: Vec<u8>,
     pub token: String,
     pub control: bool,
+    #[serde(default)]
+    pub clipboard: bool,
 }
 fn protect(bytes: &[u8], seal: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {

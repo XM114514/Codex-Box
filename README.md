@@ -1,4 +1,4 @@
-# Codex Box · Windows 0.5.1 / Android 1.12.0
+# Codex Box · Windows 0.5.2 / Android 1.13.0
 
 [项目概述与需求进度](https://github.com/XM114514/Codex-Box/blob/main/md/项目概述.md) · [开发同步规则](https://github.com/XM114514/Codex-Box/blob/main/AGENTS.md) · [GitHub 公开仓库](https://github.com/XM114514/Codex-Box)
 
@@ -6,11 +6,11 @@
 
 ## 安装前
 
-- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.5.1)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
+- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.5.2)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
 - 运行 `CodexBox.exe` 需要 Windows 10/11 x64 和 Microsoft Edge WebView2。无需管理员权限。若之前的版本还在托盘，建议先通过它的「退出」菜单关闭，避免同时显示两个托盘入口。
-- 手机安装 `CodexBox-1.12.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 20。请使用这版连接 Windows 0.5.1。
+- 手机安装 `CodexBox-1.13.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 21。请使用这版连接 Windows 0.5.2。
 - **请先保护原版数据。** 本机新签名与最初的 1.6.4 不同，Android 无法直接覆盖同包名、不同签名的应用。若需保留原版数据，请先保留原安装并使用原签名密钥重新签包。没有原密钥时，先在旧应用中导出可导出的数据，记录唤醒配置，确认账号可重新登录、可接受其余本地数据丢失后，再卸载原版并安装新版。旧的 `.alpha` 测试包可共存，数据相互独立。本工具不会自动卸载任何应用。[Android 签名说明](https://developer.android.com/studio/publish/app-signing#considerations)
-- 1.12.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
+- 1.13.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
 
 ## 连接与控制
 
@@ -28,7 +28,7 @@
 - 点顶部设备卡查看详情。只有红色「解除配对」并再次确认才会移除设备。两端在线且 PC 为 0.4.0 及以上时可同步撤销。若离线或电脑端版本较旧，需要在电脑设置中另行解绑。已解绑的电脑不会再接受旧凭据。
 - PC 顶部齿轮进入设置。登录自启仅针对当前 Windows 用户，在托盘启动。防止休眠仅在程序运行时阻止自动睡眠，允许关屏和主动休眠。允许控制仅对绑定设备生效，开启需要手机在线并在电脑确认，关闭将停止控制。
 - 电脑「设置 → 远程开机 → 检测网卡」只读检查所选有线网卡、魔术包、唤醒权限和关机唤醒。基本检查通过且驱动未明确禁用关机唤醒时显示开机码。手机未绑定时在遥控页扫码，已绑定时点顶部卡片再选「扫码配置开机」。开机码仅含 IP 与 MAC，不授予远控权限。主板、固件和断电状态仍影响实际唤醒。
-- 首页刷新使用旋转反馈。设置里的「账号管理」暂时沿用添加账号操作。刷新间隔只高亮当前值，浅色、深色和跟随系统之外，Android 12 及以上可选择莫奈取色。选择「玻璃效果 → 液态玻璃」后可调整底栏通透度。开发者模式仍可从关于面板连续轻点五次标题开启。
+- 首页刷新改用独立动画状态，连续点击不会重复启动。顶栏固定在页面顶部，滚动时与底栏共用玻璃效果和通透度。设置里的「账号管理」暂时沿用添加账号操作。刷新间隔只高亮当前值，浅色、深色和跟随系统之外，Android 12 及以上可选择莫奈取色。选择「玻璃效果 → 液态玻璃」后可同时调整上下栏通透度。开发者模式仍可从关于面板连续轻点五次标题开启。
 
 ## 本版使用说明
 
@@ -36,7 +36,7 @@
 - 轻触「遥控」顶部卡片查看最近连接的系统、型号、CPU、显卡、内存、屏幕和网络信息，不采集用户名。画面设置可选 360p、720p、1080p、2K（1440p）和 4K（2160p），帧率上限为 30、60、90、120。在「电脑控制 → 操作 → 画面设置」点击应用后重新建立画面通道。画面不放大源屏幕，采用 JPEG，光标随电脑实际指针传输。
 - 进入「电脑控制 → 操作 → 隐私模式」。两种模式都需要已授权、正在传输画面且 Windows 仅有一台活动显示器。隐私屏保使用蓝黑背景，在中央显示图标与 CodexBox。遮罩依赖 Windows 10 2004 及更新系统的[窗口捕获排除能力](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)。不会禁止本地键鼠输入，也无法保护安全桌面。请先用无敏感内容的窗口试用。
 - 「关闭显示器」会同时加上遮罩，向支持 DDC/CI 的外接屏发送待机指令，保留显卡的桌面输出。显示器是否真正熄屏、显示「无信号」或接受唤醒取决于固件。若不支持，请选「隐私屏保」。使用前先确认显示器已开启 DDC/CI，且能直接操作电源键。
-- 在遥控页再次点亮蓝色的当前选项，或在电脑上按 Ctrl + Alt + F11。退出远控、撤销控制、连接中断或超过 6 秒未收到画面续期时，独立守护进程会尝试恢复亮屏。若显示器待机后不再响应，请按实体电源键。锁定电脑需要本机登录解锁，关机请先保存工作。
+- 在遥控页再次点亮蓝色的当前选项，或在电脑上按 Ctrl + Alt + F11。退出远控、撤销控制、连接中断或超过 6 秒未收到画面续期时，独立守护进程会尝试恢复亮屏。若显示器待机后不再响应，请按实体电源键。锁定电脑需要本机登录解锁，关机请先保存工作。点「远程关机」后还要点「继续」和「确认关机」，任意一步返回都不会发送关机指令。
 - 在主页点账号数旁的「重置预测」，按手机时区查看 [RadarUltra 的 Codex 公开预告](https://radarultra.com/zh-hans/codex)、最近重置及近 30 天次数。仅点击时请求公开页面，短暂缓存，不传账号。预告可能延迟，不代表个人额度刷新。页面改版或网络异常时可点「查看来源」。
 - 主页按账号单独向 ChatGPT 的 `/backend-api/me` 请求头像。图片不可用时尝试登录资料的其他候选地址。点击头像或首字母可立即重试，并查看访问受限、缺少头像、加载失败等提示。该资料接口可能因账号权限或服务变更而不可用。图片只从允许的 HTTPS 来源获取，不转发账号登录头。隐私模式下显示编号并跳过头像加载。
 - 在主页「可用重置」中点击对应条目的「重置」，或用「快捷重置」优先选择最早到期的一次。按指定编号重新查询，若已失效即停止。核对账号和到期时间并确认后才提交一次，结果未知时请先刷新核对。服务不返回条目编号时无法单独兑换。
@@ -52,6 +52,13 @@
 3. 本机 Codex 读取当前 Windows 用户 CODEX_HOME 下的 state_5.sqlite、thread_history_1.sqlite 及本地会话日志。普通用户会话跨账号显示。已删除、索引缺失、未落盘或不同格式的记录可能无法读取。支持消息、轮次用时、模型和推理设置、命令输出、差异、搜索、上下文压缩及可用的工具摘要。交互界面显示只读记录，无法复现所有动态组件。
 4. Chat 使用手机主页中与电脑当前 ChatGPT 登录邮箱和账号 ID 同时匹配的账号，从 ChatGPT 请求当前分支。电脑仅使用 API 登录时只列本地记录。此接口不保证适用于所有登录权限，若受限会单独提示。手机不会把账号令牌发给电脑，模型渠道不参与账号选择。
 5. Markdown、KaTeX 和 Mermaid 随 APK 离线加载。点附件预览本机图片或播放支持的 MP4、WebM 视频，点「保存到手机」下载，期间保持页面打开。Android 10 起使用 Download/CodexBox，更早版本使用应用下载目录。附件按临时编号读取，仅处理可确认的媒体格式。云端附件取决于文件权限及链接可用性。
+
+## 控制时同步剪贴板
+
+电脑端打开「设置 → 同步剪贴板」，开关默认关闭，按已配对设备保存。需要两个客户端均升级。允许控制后，进入手机「电脑控制」并保持前台，即可双向同步新复制的纯文本。退出控制或断线停止，撤销控制权限会关闭此项。电脑首页显示控制状态、往返延迟和连接时长。
+
+- 使用已有加密连接。开启时不回传剪贴板旧内容，应用不把内容写入配置或日志。
+- 单次最多 8192 字节（UTF-8）。文件、图片、URI 和系统明确标记的敏感内容不会主动同步。应用可能没有为密码等私密内容打标，复制私密信息前建议先关掉同步。
 
 ## 刷新、隐私与声音
 
@@ -102,11 +109,11 @@ java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckRadar
 java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckPortraits
 ```
 
-- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.5.1/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
+- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.5.2/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。会话只读和附件分块通过 box/library 传输，box/sound 仅在已授权的视频串流期间可用。
-- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.5.1`。保留 Cargo.lock 和 package-lock.json。
+- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.5.2`。保留 Cargo.lock 和 package-lock.json。
 - 源码包含 PC 源码及基于用户原始 APK 的 Android 扩展与重构建脚本，不含原版完整 Android 工程、原 APK、反编译目录或签名私钥。构建手机端另需 JDK 21、Android SDK 35、build-tools 35.0.0、apktool 2.11.1、Python 3。将 JDK bin 加到 PATH，配置 ANDROID_HOME 和 APKTOOL_JAR。运行 `.\build.ps1 -Apk '原版1.6.4的APK绝对路径'` 生成两端与压缩包。脚本校验输入 APK 和 ZXing 依赖的 SHA-256。 新界面使用 Kotlin 与 Android View，使用 Miuix 的减速和加速曲线。将 KOTLIN_COMPILER_LIB 指向 Gradle 9.2.1 的 lib 目录，默认查找本机 Gradle Wrapper 缓存。构建脚本校验 Miuix 和 AndroidX AAR 的 SHA-256，仅打包所需动效类。
-- 构建 APK 后运行 python tools/check_binding.py。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1120、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
+- 构建 APK 后运行 python tools/check_binding.py 和 python tools/check_clipboard.py，后者使用内存替身检查文本同步、敏感标记和焦点切换。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1130、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
 - 今后同签名更新需要妥善保存本机 `.work/android/alpha.jks` 和 `.work/android/local-password`。这是历史构建文件名。请勿随源码或应用分享这两个文件。新工作区首次构建会生成自己的签名。
-- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.5.1/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。
+- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.5.2/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。

@@ -33,6 +33,8 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
             | "auto-on"
             | "reading-on"
             | "reading-off"
+            | "clipboard-on"
+            | "clipboard-off"
             | "auto-off"
             | "sleep-on"
             | "sleep-off"

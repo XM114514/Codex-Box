@@ -21,6 +21,8 @@ def lookup(label, *, tap=False):
         root=ET.fromstring(shell('cat',path))
         for node in root.iter('node'):
             attrs=node.attrib
+            if label=='隐藏邮箱' and attrs.get('checkable')!='true':
+                continue
             if label in (attrs.get('text'),attrs.get('content-desc')):
                 if tap:
                     x,y,x2,y2=map(int,re.findall(r'\d+',attrs['bounds']))
@@ -47,6 +49,14 @@ if __name__=='__main__':
     time.sleep(3)
     try:
         lookup('添加 Codex 账号')
+        tap('预览账号卡片')
+        refresh=tap('刷新全部账号')
+        x,y,x2,y2=map(int,re.findall(r'\d+',refresh['bounds']))
+        for _ in range(3):
+            shell('input','tap',(x+x2)//2,(y+y2)//2)
+        shell('input','swipe',500,1620,500,610,450)
+        assert lookup('刷新全部账号')['bounds']==refresh['bounds']
+        tap('退出示例')
         tap('设置')
         lookup('账号管理')
         tap('刷新间隔')
@@ -63,12 +73,27 @@ if __name__=='__main__':
         tap('液态玻璃')
         lookup('底栏通透度')
         tap('完成')
+        tap('隐藏邮箱')
+        assert lookup('隐藏邮箱')['checked']=='true'
+        tap('隐藏邮箱')
+        assert lookup('隐藏邮箱')['checked']=='false'
         tap('关于 Codex Box')
+        tap('Codex Box 图标')
         lookup('XM114514')
         lookup(os.environ['APK_VERSION'])
         tap('关闭')
         tap('遥控')
         lookup('扫码配置开机')
+        # This device has no credentials and no LAN pairing. Exercise only its offline preview.
+        tap('体验遥控示例')
+        shell('input','swipe',500,1500,500,530,380)
+        tap('远程关机')
+        lookup('确认关闭电脑？')
+        tap('继续')
+        lookup('确定要关机吗？')
+        lookup('确认关机')
+        tap('返回')
+        lookup('远程关机')
     finally:
         crash=shell('logcat','-b','crash','-d','-t','24')
         if 'cn.elaina.codexbox' in crash:

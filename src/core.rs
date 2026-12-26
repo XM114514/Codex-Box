@@ -128,6 +128,11 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                     error = "无法移除本机配对，请检查权限".into()
                 }
             }
+            "clipboard-on" | "clipboard-off" => {
+                if let Some(s) = &service {
+                    s.set_clipboard(action == "clipboard-on");
+                }
+            }
             "desktop-off" => {
                 if let Some(s) = &service {
                     s.set_desktop(None)

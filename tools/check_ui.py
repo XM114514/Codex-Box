@@ -12,6 +12,7 @@ with sync_playwright() as p:
     pg.route("**/*",lambda route: route.fulfill(path=Path('dist')/(route.request.url.split('test/')[-1] or 'index.html')))
     pg.add_init_script("""window.testState="""+json.dumps(state)+""";window.__TAURI_INTERNALS__={invoke:async (key,args)=>{
         if(key==='status') return JSON.stringify(window.testState);
+        if(args.action.startsWith('clipboard-'))window.testState.link.clipboard=args.action==='clipboard-on';
         if(args.action.startsWith('light-'))window.testState.light=args.action==='light-on';
         if(args.action==='desktop-on 9') window.testState.link.desktopAllowed=true;
         if(args.action==='desktop-off') Object.assign(window.testState.link,{desktopAllowed:false,streaming:false});
@@ -47,7 +48,15 @@ with sync_playwright() as p:
     pg.get_by_text("正在共享电脑屏幕").wait_for()
     pg.get_by_text("停止并撤销控制").click()
     pg.get_by_text("允许电脑控制",exact=True).wait_for()
+    assert not pg.get_by_text("心跳确认").count()
     pg.get_by_text("设备设置",exact=True).click()
+    clip=pg.get_by_role("switch",name="同步剪贴板")
+    assert not clip.is_checked()
+    clip.click()
+    pg.wait_for_function("window.testState.link.clipboard === true")
+    pg.locator('[aria-label="同步剪贴板"][data-state="checked"]').wait_for()
+    clip.click()
+    pg.wait_for_function("window.testState.link.clipboard === false")
     pg.get_by_text("检测网卡",exact=True).click()
     pg.evaluate("window.testState.settings.wake={ip:'192.168.10.20',mac:'02:10:20:30:40:50',magic:false,armed:true,ethernet:true,shutdown:true}")
     pg.get_by_text('未开启',exact=True).wait_for()

@@ -100,7 +100,7 @@ h3{font-weight:650;margin-top:20px}
 @media(max-height:615px){header{height:61px}.hero{min-height:172px;padding-block:17px}h1{font-size:26px}.btn{margin-top:12px}.cols{margin-top:14px}article{min-height:266px;padding-block:15px}.pair{margin:13px 0}.field{margin-top:7px}footer{padding-block:13px}}
 
 .prefs{padding-top:12px}.prefs h1{margin:0}.prefgrid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:22px 0}.prefgrid article{padding:25px;min-height:374px}
-.prefrow{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line);padding:18px 0}
+.prefrow{display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line);padding:13px 0}
 .prefrow p,.nic,.wolqr p{color:var(--muted);line-height:1.55;font-size:13px;margin-top:5px}.prefs .switch{flex-shrink:0}.prefs .switch:disabled{cursor:not-allowed}
 .dangerLink{color:#e54a53;font-weight:600;margin-top:21px}.nic{margin:15px 0}.flag{margin:11px 0;font-size:13px}
 .wolqr{margin-top:15px;background:var(--wash);display:flex;align-items:center;gap:15px;border-radius:15px;padding:12px}.wolqr svg{flex-shrink:0;border-radius:8px}

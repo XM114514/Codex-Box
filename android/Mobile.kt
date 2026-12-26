@@ -17,7 +17,7 @@ private fun Activity.host(name: String): Class<*> = Class.forName("cn.elaina.cod
 private fun Activity.call(owner: String, name: String): Any? =
     host(owner).getDeclaredMethod(name).apply { isAccessible = true }.invoke(this)
 private fun Activity.main(name: String) = call("MainActivity", name)
-private fun Activity.prefs() = getSharedPreferences("appearance", 0)
+internal fun Activity.prefs() = getSharedPreferences("appearance", 0)
 private val easeOut = Motion.ENTER
 private val easeIn = Motion.PRESS
 
@@ -113,14 +113,14 @@ private class Surface(val a: Activity) {
         w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         w.setGravity(Gravity.BOTTOM)
         w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        w.setDimAmount(if(night).45f else .26f)
+        w.setDimAmount(if(night).53f else .35f)
         w.setWindowAnimations(0)
         val glass=a.prefs().getString("finish","LIQUID")!="PLAIN"
         val blur=glass && Build.VERSION.SDK_INT>=31 && a.windowManager.isCrossWindowBlurEnabled
         val root=column()
         root.pad(12,12)
         val shell=column()
-        val tint=(card and 0xffffff) or (if(blur)0xdf000000.toInt() else Color.BLACK)
+        val tint=(card and 0xffffff) or (if(blur)0xf8000000.toInt() else Color.BLACK)
         shell.background=Sheet.round(a,tint,30).apply { setStroke(dp(1),if(night)0x20ffffff else 0x70ffffff) }
         shell.clipToOutline=true
         val container=column()
@@ -226,14 +226,9 @@ private class Surface(val a: Activity) {
         row(look,"颜色模式",modes[mode()]){colors()}
         val finish=(a.call("ConsoleActivity","getFinishStyle") as Enum<*>).name
         row(look,"玻璃效果",finishes[finish]?:"液态玻璃"){glass(finish)}
-        val hidden=Switch(a).apply{
-            val states=arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf())
-            trackTintList=ColorStateList(states,intArrayOf(accent,if(night)0xff45474c.toInt() else 0xffdedfe4.toInt()))
-            thumbTintList=ColorStateList.valueOf(Color.WHITE)
-            isChecked=a.prefs().getBoolean("private",false)
-            contentDescription="隐藏邮箱"
-            setOnCheckedChangeListener { _,v->a.prefs().edit().putBoolean("private",v).apply();a.main("render") }
-        }
+        val hidden=SoftSwitch(a,a.prefs().getBoolean("private",false)){
+            a.prefs().edit().putBoolean("private",it).apply()
+        }.apply { contentDescription="隐藏邮箱" }
         row(look,"隐藏邮箱",extra=hidden){hidden.toggle()}
         val other=group(page,"数据与隐私")
         row(other,"关于 Codex Box",versionName(),badge=true){about()}
@@ -242,7 +237,11 @@ private class Surface(val a: Activity) {
     }
     fun versionName() = a.packageManager.getPackageInfo(a.packageName,0).versionName ?: ""
     fun about() = sheet(""){d,p->
-        p.addView(ImageView(a).apply {setImageDrawable(a.applicationInfo.loadIcon(a.packageManager))},
+        p.addView(ImageView(a).apply {
+            setImageDrawable(a.applicationInfo.loadIcon(a.packageManager))
+            contentDescription="Codex Box 图标"
+            tap { Confetti(this).start() }
+        },
             LinearLayout.LayoutParams(dp(68),dp(68)).apply {gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(22)})
         var taps=0
         p.append(text("Codex Box",24,ink,true).apply {
@@ -363,22 +362,60 @@ internal object Mobile {
         put("second",android.R.color.system_neutral2_600,android.R.color.system_neutral2_300)
     }
 
+    private val spinning=java.util.WeakHashMap<View,Boolean>()
+
+    // Both the remote page and the desktop command drawer reach this same final gate.
+    @JvmStatic fun shutdown(demo:Boolean,a:Activity,computer:Any?,action:Any){
+        val epoch=Link.epoch()
+        if(!demo&&!Link.online())return
+        with(Surface(a)){
+            sheet("确定要关机吗？"){d,p->
+                val name=if(demo)"离线示例" else Link.label(a)
+                val message=if(demo)"仅演示，不会关闭电脑。" else "关机将立即断开控制，未保存的文件可能丢失。"
+                p.append(text(name+"\n"+message,15,muted).apply{gravity=Gravity.CENTER},16)
+                var used=false
+                val confirm=button("确认关机"){
+                    if(used)return@button
+                    used=true
+                    d.dismiss()
+                    if(demo){Remote.show(a,"示例操作已结束");return@button}
+                    val peer=Remote.field("link").get(a)
+                    if(epoch!=Link.epoch()||!Link.online()||computer==null||
+                        peer.javaClass.getMethod("getComputer").invoke(peer)!==computer){
+                        Remote.show(a,"连接已更改，请重新确认")
+                        return@button
+                    }
+                    try{
+                        val submit=Remote.base().getDeclaredMethod("doControl\$submit",Boolean::class.javaPrimitiveType,
+                            Remote.base(),a.host("Computer"),a.host("HostAction"))
+                        submit.isAccessible=true
+                        submit.invoke(null,false,a,computer,action)
+                    }catch(_:Exception){Remote.show(a,"未能提交关机请求")}
+                }
+                confirm.setTextColor(Color.WHITE)
+                confirm.background=Sheet.round(a,red,25)
+                p.append(confirm,22)
+                p.append(button("返回"){d.dismiss()},10)
+            }
+        }
+    }
+
     @JvmStatic fun spin(a:Activity){
         val views=ArrayList<View>()
         a.window.decorView.findViewsWithText(views,"刷新全部账号",View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
         val icon=views.firstOrNull()?:return
-        if(icon.getTag(android.R.id.progress)!=null)return
+        if(spinning.containsKey(icon))return
         val active=a.host("AccountsActivity").getDeclaredField("activeId").apply { isAccessible=true }
         fun turn(index:Int){
             if(!icon.isAttachedToWindow)return
             val spin=ObjectAnimator.ofFloat(icon,View.ROTATION,0f,360f)
-            icon.setTag(android.R.id.progress,spin)
+            spinning[icon]=true
             spin.duration=680
             spin.interpolator=android.view.animation.LinearInterpolator()
             spin.addListener(object:AnimatorListenerAdapter(){
                 override fun onAnimationEnd(animation:Animator){
                     icon.rotation=0f
-                    icon.setTag(android.R.id.progress,null)
+                    spinning.remove(icon)
                     if(index<20 && active.get(a)!=null && ValueAnimator.areAnimatorsEnabled())turn(index+1)
                 }
             })
