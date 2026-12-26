@@ -56,6 +56,12 @@ def hooks(smali, edit, escape):
         'iget-object v2, v1, Lcn/elaina/codexbox/GlassContent;->source:Landroid/graphics/RenderNode;\n\n    invoke-virtual {v0, v2}, Landroid/graphics/Canvas;->drawRenderNode(Landroid/graphics/RenderNode;)V',
         'invoke-static {v1, v0, v2}, Lbox/mobile/Bar;->backdrop(Landroid/view/View;Landroid/graphics/Canvas;Ljava/lang/Object;)V')
     insert_after(console,'.method private final openDesktop()V',
+        'iput-boolean v0, p0, Lcn/elaina/codexbox/ConsoleActivity;->landscape:Z',
+        'invoke-static {}, Lbox/mobile/Link;->beginControl()V')
+    insert_after(console,'.method private final closeDesktop()V',
+        'iput-object v1, p0, Lcn/elaina/codexbox/ConsoleActivity;->desk:Lcn/elaina/codexbox/DesktopPane;',
+        'invoke-static {}, Lbox/mobile/Link;->endControl()V')
+    insert_after(console,'.method private final openDesktop()V',
         'invoke-virtual {v2, v3, v4}, Landroid/widget/FrameLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V',
         'invoke-static {p0, v3}, Lbox/mobile/ClipboardSync;->start(Landroid/app/Activity;Landroid/view/View;)V')
     edit(console,[
@@ -77,7 +83,7 @@ def compile_ui(root, android, zxing, build, run):
         ('easing','https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.8.3/animation-core-android-1.8.3.aar',
          '24a964ca12d87a5e0cb15a084ec80a7da5588e49ed2a7195c4a640916bc08917',
          ['androidx/compose/animation/core/Easing.class'])]
-    classes = build / 'java1130'
+    classes = build / 'java1140'
     if classes.exists():
         if classes.resolve().parent != build.resolve() or classes.is_symlink():
             raise ValueError('Unexpected class output path')

@@ -65,12 +65,28 @@ pub struct Status {
     pub checks: u64,
     pub error: String,
 }
+#[derive(Default, Clone, Copy)]
+struct ExitPlan {
+    mute: bool,
+    lock: bool,
+    viewed: bool,
+    ending: bool,
+}
+impl ExitPlan {
+    fn take(&mut self) -> (bool, bool) {
+        let old = std::mem::take(self);
+        (old.viewed && old.mute, old.viewed && old.lock)
+    }
+}
 struct Session {
     forgotten: bool,
     record: Option<crate::pairing::Pair>,
     sound: Option<crate::audio::Sound>,
     shield: Option<crate::privacy::Shield>,
     clipboard: crate::clipboard::Bridge,
+    exit: ExitPlan,
+    control: String,
+    generation: u64,
     storage: Option<std::path::PathBuf>,
     start: Instant,
     secret: String,
@@ -96,6 +112,9 @@ impl Session {
             sound: None,
             shield: None,
             clipboard: Default::default(),
+            exit: Default::default(),
+            control: String::new(),
+            generation: 0,
             storage: None,
             secret: format!("{:08}", rand::rng().random_range(0..100_000_000u32)),
             bound: None,
@@ -121,12 +140,24 @@ impl Session {
         }
         Ok(())
     }
+    fn finish_control(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.clipboard = Default::default();
+        self.control.clear();
+        let (mute, lock) = self.exit.take();
+        if mute && !crate::audio::mute() {
+            self.note = "未能静音，请检查默认扬声器".into();
+        }
+        if lock && crate::host::action(&mut self.shield, "lock", false).is_err() {
+            self.note = "退出后锁屏失败".into();
+        }
+    }
     fn revoke_desktop(&mut self) {
         self.sound = None;
         self.shield = None;
         self.allowed = false;
         self.streaming = false;
-        self.clipboard = Default::default();
+        self.finish_control();
         self.revoke.send_modify(|v| *v = v.wrapping_add(1));
     }
     fn accepts_desktop(&self, ip: Ipv4Addr, ticket: &[u8]) -> bool {
@@ -427,6 +458,8 @@ async fn stream_desktop(
     state: Shared,
     id: u64,
     mut revoked: watch::Receiver<u64>,
+    control: String,
+    prefs: u8,
 ) -> Result<()> {
     let start = tokio::select! {
         _=revoked.changed()=>return Ok(()),
@@ -451,7 +484,13 @@ async fn stream_desktop(
             s.current == id && s.allowed && !s.streaming && !revoked.has_changed()?,
             "Permission expired"
         );
-        s.clipboard = Default::default();
+        if control.is_empty() || control != s.control || s.exit.ending {
+            s.finish_control();
+            s.control = control;
+        }
+        s.exit.mute = prefs & 1 != 0;
+        s.exit.lock = prefs & 2 != 0;
+        s.generation = s.generation.wrapping_add(1);
         s.streaming = true;
         s.note = "手机正在查看主屏幕，可操作键盘和鼠标".into();
     }
@@ -479,6 +518,9 @@ async fn stream_desktop(
             }
             timeout(Duration::from_secs(3), sink.send(Message::binary(jpeg))).await??;
             let mut s = state.lock().unwrap();
+            if s.current == id && s.allowed && s.streaming {
+                s.exit.viewed = true;
+            }
             if s.current == id && s.shield.as_mut().is_some_and(|guard| !guard.renew()) {
                 s.shield = None;
                 s.note = "防窥已结束，请核对本地显示器".into();
@@ -523,7 +565,21 @@ async fn stream_desktop(
             s.sound = None;
             s.shield = None;
             s.streaming = false;
-            s.clipboard = Default::default();
+            if s.exit.ending || s.control.is_empty() {
+                s.finish_control();
+            } else {
+                // Android stops video on app switches and quality changes. Only retain
+                // progress for the same pane on this authenticated connection.
+                let generation = s.generation;
+                let state = state.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(22)).await;
+                    let mut s = state.lock().unwrap();
+                    if s.current == id && !s.streaming && s.generation == generation {
+                        s.finish_control();
+                    }
+                });
+            }
             s.note = if result.is_ok() {
                 "已停止传输，本次连接仍允许远控"
             } else {
@@ -577,7 +633,30 @@ async fn serve(
                     .map(|v| v.as_bytes())
                     .unwrap_or_default();
                 if s.accepts_desktop(ip, key) {
-                    desktop = Some((s.current, s.revoke.subscribe()));
+                    let header = |k: &str| {
+                        req.headers()
+                            .get(k)
+                            .and_then(|h| h.to_str().ok())
+                            .unwrap_or("")
+                    };
+                    let control = header("x-box-control");
+                    let valid =
+                        control.len() == 32 && control.bytes().all(|v| v.is_ascii_hexdigit());
+                    let prefs = if valid {
+                        header("x-box-exit").parse::<u8>().unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    desktop = Some((
+                        s.current,
+                        s.revoke.subscribe(),
+                        if valid {
+                            control.to_owned()
+                        } else {
+                            String::new()
+                        },
+                        prefs,
+                    ));
                     s.validate(ip, h)
                 } else {
                     403
@@ -605,8 +684,8 @@ async fn serve(
         accept_hdr_async_with_config(stream, verify, Some(cfg)),
     )
     .await??;
-    if let Some((id, revoked)) = desktop {
-        return stream_desktop(ws, state, id, revoked).await;
+    if let Some((id, revoked, control, prefs)) = desktop {
+        return stream_desktop(ws, state, id, revoked, control, prefs).await;
     }
     let ticket = format!("{:032x}", rand::random::<u128>());
     let mut new_token = None;
@@ -733,10 +812,27 @@ async fn serve(
                                 if permit(){result=fetched;}
                             }
                             serde_json::json!({"id":request["id"],"result":result})
+                        }else if request["method"]=="box/exit" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            let args=&request["params"];
+                            let ok=s.current==id && s.allowed && s.record.is_some() && !s.control.is_empty() && args["control"]==s.control;
+                            if ok {
+                                if args["end"]==true {
+                                    if s.streaming {s.exit.ending=true;}else{s.finish_control();}
+                                }else if s.streaming {
+                                    s.exit.mute=args["mute"]==true;
+                                    s.exit.lock=args["lock"]==true;
+                                }
+                            }
+                            serde_json::json!({"id":request["id"],"result":{"accepted":ok}})
                         }else if request["method"]=="box/clipboard" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
                             let result=if s.current==id && s.allowed && s.streaming && s.record.as_ref().is_some_and(|r|r.clipboard){
                                 s.clipboard.exchange(&request["params"])
+                            }else if s.current==id && s.allowed && !s.control.is_empty() && s.record.as_ref().is_some_and(|r|r.clipboard){
+                                // Refocus may precede the new video socket. Preserve both cursors
+                                // without reading or writing either board during that transition.
+                                serde_json::json!({"paused":true})
                             }else{serde_json::json!({"enabled":false})};
                             serde_json::json!({"id":request["id"],"result":result})
                         }else if request["method"]=="box/sound" && !request["id"].is_null(){
@@ -764,14 +860,19 @@ async fn serve(
                             }else{serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":"解除失败"}})}
                         }else if request["method"]=="box/display" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
-                            let mode=s.shield.as_mut().and_then(|g| g.running().then_some(g.mode)).unwrap_or("normal");
-                            serde_json::json!({"id":request["id"],"result":{"displayMode":mode,"streaming":s.streaming}})
+                            let renew=s.current==id && s.allowed && s.record.is_some() && !s.streaming;
+                            let mode=s.shield.as_mut().and_then(|g|{
+                                if !g.running(){return None}
+                                if renew && request["params"]["renew"]==g.mode && !g.renew(){return None}
+                                Some(g.mode)
+                            }).unwrap_or("normal");
+                            serde_json::json!({"id":request["id"],"result":{"displayMode":mode,"streaming":s.streaming,"standalone":true}})
                         }else if request["method"]=="box/control" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
                             let name=request["params"]["action"].as_str().unwrap_or_default();
                             let result=if s.allowed && s.current==id && s.record.is_some(){
-                                let streaming=s.streaming;
-                                crate::host::action(&mut s.shield,name,streaming)
+                                let display_allowed=s.streaming || request["params"]["standalone"]==true;
+                                crate::host::action(&mut s.shield,name,display_allowed)
                             }else{Err(anyhow::anyhow!("请在电脑上允许此手机控制"))};
                             match result{
                                 Ok(v)=>serde_json::json!({"id":request["id"],"result":v}),

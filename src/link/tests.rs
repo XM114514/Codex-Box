@@ -233,6 +233,10 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         let status:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
         assert_eq!(status["result"]["displayMode"],"normal");
         assert_eq!(status["result"]["streaming"],false);
+        assert_eq!(status["result"]["standalone"],true);
+        c.send(Message::text(r#"{"method":"box/exit","id":51,"params":{"control":"other","end":true}}"#)).await?;
+        let inactive:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(inactive["result"]["accepted"],false);
         c.send(Message::text(r#"{"method":"box/control","params":{"action":"displayOff"},"id":42}"#)).await?;
         let rejected:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
         assert_eq!(rejected["error"]["code"],-32003);
@@ -351,4 +355,24 @@ async fn live_route_wss() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn exit_actions_require_real_control_and_run_once() {
+    let mut p = ExitPlan {
+        mute: true,
+        lock: true,
+        ..Default::default()
+    };
+    assert_eq!(p.take(), (false, false));
+    for (mute, lock) in [(true, false), (false, true), (true, true)] {
+        let mut p = ExitPlan {
+            mute,
+            lock,
+            viewed: true,
+            ending: true,
+        };
+        assert_eq!(p.take(), (mute, lock));
+        assert_eq!(p.take(), (false, false));
+    }
 }

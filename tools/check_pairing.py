@@ -16,18 +16,23 @@ def library_checks(c,page):
     import sqlite3, base64
     from pathlib import Path
     ids=['aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb']
+    sessions=fixture/'sessions'
+    sessions.mkdir(exist_ok=True)
+    for key in ids:(sessions/(key+'.jsonl')).write_bytes(b'{}\n')
     with sqlite3.connect(fixture/'state_5.sqlite') as db:
-        db.execute("create table threads(id,name,title,first_user_message,updated_at_ms,cwd,archived,is_pinned,project_id,source,thread_source,rollout_path)")
+        db.execute("create table threads(id,name,title,first_user_message,updated_at_ms,cwd,archived,is_pinned,project_id,source,thread_source,rollout_path,attached_thread_parent_id)")
         db.execute("create table projects(id,name)")
         for index,key in enumerate(ids):
-            db.execute("insert into threads values(?,?,?,?,?,?,?,?,?,?,?,?)",(key,'local'+str(index),'','',index,str(Path.cwd()),0,0,None,'vscode','user',''))
+            db.execute("insert into threads values(?,?,?,?,?,?,?,?,?,?,?,?,?)",(key,'local'+str(index),'','',index,str(Path.cwd()),0,0,None,'vscode','user',str(sessions/(key+'.jsonl')),None))
     with sqlite3.connect(fixture/'thread_history_1.sqlite') as db:
-        db.execute("create table thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_type,item_json)")
+        db.execute("create table thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_type,item_json,updated_at_ordinal)")
         db.execute("create table thread_turns(thread_id,turn_id,duration_ms,rollout_byte_offset,status,started_at)")
+        db.execute("create table thread_history_projection_state(thread_id,next_rollout_byte_offset)")
+        db.executemany("insert into thread_history_projection_state values(?,?)",[(ids[0],3),(ids[1],10000)])
         for n in range(40):
             item={'type':'agentMessage','text':str(n)} if n else {'type':'imageView','path':'icons/icon.png'}
-            db.execute("insert into thread_items values(?,?,?,?,?,?,?)",(ids[0],'turn',str(n),n,n,item['type'],json.dumps(item)))
-        db.execute("insert into thread_items values(?,?,?,?,?,?,?)",(ids[0],'turn','hidden',42,42,'reasoning','{}'))
+            db.execute("insert into thread_items values(?,?,?,?,?,?,?,0)",(ids[0],'turn',str(n),n,n,item['type'],json.dumps(item)))
+        db.execute("insert into thread_items values(?,?,?,?,?,?,?,0)",(ids[0],'turn','hidden',42,42,'reasoning','{}'))
     def rpc(op='list',method='box/library',**fields):
         c.send(json.dumps(dict(method=method,id=133,params=dict(op=op,**fields))))
         return json.loads(c.recv(6))['result']
@@ -50,6 +55,17 @@ def library_checks(c,page):
     assert base64.b64decode(rpc('media',id=media['id'])['data'])==Path('icons/icon.png').read_bytes()
     rest=rpc('open',id=ids[0],offset=p['next'])
     assert len(rest['items'])==8 and rest['items'][-1]['text']=='39' and not rest['more']
+    assert rpc('check',id=ids[0])['rewind'] is None
+    with sqlite3.connect(fixture/'thread_history_1.sqlite') as db:
+        db.execute("update thread_items set item_json=?, updated_at_ordinal=100 where rollout_ordinal=39",(json.dumps(dict(type='agentMessage',text='updated')),))
+    assert rpc('check',id=ids[0])['rewind']==0
+    assert rpc('open',id=ids[0],offset=39)['items'][0]['text']=='updated'
+    entry=sessions/(ids[1]+'.jsonl')
+    entry.write_text(json.dumps(dict(type='event_msg',payload=dict(type='item_completed',item=dict(type='AgentMessage',content=[dict(text='current')])))))
+    assert rpc('open',id=ids[1])['items'][0]['text']=='current'
+    entry.unlink()
+    assert rpc('check',id=ids[1])['removed']
+    assert {i['id'] for i in rpc()['items']}=={ids[0]}
     assert 'error' in rpc('media',id='icons/icon.png')
     switch.click()
     page.locator('[aria-label="允许读取对话"][aria-checked="false"]').wait_for()
@@ -99,7 +115,7 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.13.0'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.14.0'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','displayOff','privacyScreen'))<=set(info['controls'])

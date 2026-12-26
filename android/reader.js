@@ -53,7 +53,7 @@ async function load(){
      const data=await api(op,'',off)
      if(serial!==seq)return
      if(op==='list')chat=data.chat
-     rows.push(...data.items)
+     for(const r of data.items)if(!rows.some(x=>!!x.cloud===!!r.cloud&&x.id===r.id))rows.push(r)
      $('projects').replaceChildren(new Option('全部项目',''))
      for(const p of new Set(rows.map(x=>x.project).filter(Boolean)))$('projects').add(new Option(p,p))
      $('projects').value=project
@@ -63,6 +63,29 @@ async function load(){
      off=data.next
    }while(serial===seq)
  }
+ if(serial===seq)interval=setTimeout(async function refreshList(){
+   if(serial!==seq)return
+   try{
+    if(!document.hidden){
+     const fresh=new Map()
+     let off=0
+     do{
+      const page=await api('list','',off)
+      if(serial!==seq)return
+      for(const r of page.items)fresh.set(r.id,r)
+      if(!page.more||page.next<=off)break
+      off=page.next
+     }while(true)
+     rows=[...fresh.values(),...rows.filter(r=>r.cloud)]
+     const project=$('projects').value
+     $('projects').replaceChildren(new Option('全部项目',''))
+     for(const p of new Set(rows.map(x=>x.project).filter(Boolean)))$('projects').add(new Option(p,p))
+     $('projects').value=project
+     draw()
+    }
+   }catch(e){if(serial===seq)$('notice').textContent=e.message}
+   if(serial===seq)interval=setTimeout(refreshList,10000)
+ },10000)
  if(serial===seq)$('notice').textContent=chat?'':'当前仅显示本机 Codex 对话'
  }catch(e){if(serial===seq)$('notice').textContent=e.message}
 }
@@ -116,8 +139,9 @@ function tool(label,body){
  d.append(el('summary',label));if(body)d.append(el('pre',body));return d
 }
 function append(v){
- if(v.key&&seen.has(v.key))return
- if(v.key)seen.add(v.key)
+ const id=v.turn+'|'+(v.key||v.ordinal||'')
+ if(v.key&&seen.has(id))return
+ if(v.key)seen.add(id)
  const root=$('history')
  if(v.turn&&v.turn!==turn){
   turn=v.turn
@@ -163,36 +187,64 @@ function append(v){
 async function openThread(row){
  const serial=++seq;opened=row;clearTimeout(interval);lazy.disconnect()
  $('inbox').hidden=true;$('detail').hidden=false;$('title').textContent=row.title||'对话'
- $('history').replaceChildren();$('state').textContent='正在读取…';scrollTo(0,0)
+ const history=$('history')
+ history.replaceChildren();$('state').textContent='正在读取…';scrollTo(0,0)
  latest=0;lastSettings={};seen.clear();turn=''
- try{
+ const markers=[]
+ let retry=0,modern=false,fromLog=false
+ function rewind(at){
+  const start=markers.findIndex(m=>m.ordinal>=at)
+  if(start>=0){
+   const marker=markers[start]
+   while(history.childElementCount>marker.count)history.lastElementChild.remove()
+   lastSettings=marker.settings;turn=marker.turn
+   for(const m of markers.splice(start))seen.delete(m.id)
+  }
+  latest=at
+  fromLog=false
+ }
+ async function read(follow){
   do{
    const d=await api(row.cloud?'thread':'open',row.id,latest)
    if(serial!==seq)return
-   for(const e of d.items)append(e)
-   if(!d.more||d.next<=latest){latest=d.next||latest;break}
+   if(d.removed){$('dismiss').click();load();return}
+   modern=modern||d.live===true
+   fromLog=fromLog||d.fallback===true
+   for(const v of d.items){
+    const id=v.turn+'|'+(v.key||v.ordinal||'')
+    if(v.key&&seen.has(id))continue
+    markers.push({ordinal:v.ordinal??latest,count:history.childElementCount,settings:{...lastSettings},turn,id})
+    append(v)
+   }
+   if(!d.more||d.next<=latest){latest=d.next??latest;break}
    latest=d.next
    await new Promise(requestAnimationFrame)
   }while(serial===seq)
-  $('state').textContent=seen.size?'已到最新':'当前索引没有可读取的内容'
-  scrollTo(0,document.body.scrollHeight)
-  if(!row.cloud){
-   const poll=async()=>{
+  if(serial!==seq)return
+  $('state').textContent=markers.length?(fromLog?'已读取本地记录 · 等待索引同步':'已读取保存的内容'):'暂时没有可读取的消息'
+  if(follow)scrollTo(0,document.body.scrollHeight)
+ }
+ async function poll(){
+  if(serial!==seq)return
+  try{
+   if(!document.hidden&&$('viewer').hidden){
+    const change=retry!=null?{rewind:retry}:modern?await api('check',row.id):{rewind:latest}
     if(serial!==seq)return
-    try{
-     if(latest&&!document.hidden){
-      const d=await api('open',row.id,latest)
-      if(serial!==seq)return
-      const follow=innerHeight+scrollY>document.body.scrollHeight-100
-      for(const e of d.items)append(e)
-      latest=d.next
-      if(follow)scrollTo(0,document.body.scrollHeight)
-     }
-     interval=setTimeout(poll,4500)
-    }catch(e){if(serial===seq)$('state').textContent=e.message}
-   };interval=setTimeout(poll,4500)
-  }
- }catch(e){if(serial===seq)$('state').textContent=e.message}
+    if(change.removed){load();return}
+    if(Number.isSafeInteger(change.rewind)){
+     const y=scrollY,follow=retry===0||innerHeight+y>document.body.scrollHeight-100
+     retry=change.rewind
+     rewind(retry)
+     await read(follow)
+     if(serial!==seq)return
+     if(!follow)scrollTo(0,y)
+     retry=null
+    }
+   }
+  }catch(e){if(serial===seq){retry=0;$('state').textContent=e.message+' · 将重试'}}
+  if(serial===seq&&!row.cloud)interval=setTimeout(poll,3000)
+ }
+ await poll()
 }
 $('dismiss').onclick=()=>{$('viewer').hidden=true;$('viewer').querySelector('section').replaceChildren()}
 window.boxBack=()=>{

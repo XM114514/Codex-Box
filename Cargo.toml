@@ -1,6 +1,6 @@
 [package]
 name = "codex-box"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 publish = false
 
@@ -9,6 +9,7 @@ name = "CodexBox"
 path = "src/main.rs"
 
 [dependencies]
+flate2 = "1"
 jpeg-encoder = { version="0.6.1", features=["simd"] }
 tauri = {version="=2.11.6", features=["wry","custom-protocol"], default-features=false}
 # The checked-in lockfile pairs the menu macros and icon generator with Tauri 2.11.

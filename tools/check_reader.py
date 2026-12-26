@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright
 root=Path('.work/android/base/assets/reader')
 out=Path('output/playwright')
 out.mkdir(parents=True,exist_ok=True)
+state={"rev":0}
 def serve(route):
     u=urlparse(route.request.url)
     assert u.netloc=='reader.invalid'
@@ -19,10 +20,14 @@ def serve(route):
             data=dict(chat=True,items=[dict(title='远控与隐私屏保',id='A2',project='Codex Box',time=1798251010000),dict(title='整理镜头与材质',project='Blender',id='B2',time=1798235010000)])
         elif op=='chat':
             data=dict(items=[dict(title='周末旅行清单',id='A',cloud=True,project='ChatGPT',time=1798244010000)])
+        elif op=='check':
+            data=({},dict(rewind=4),dict(removed=True))[state['rev']]
+        elif state['rev']==1:
+            data=dict(live=True,items=[dict(turn='a',key=4,ordinal=4,kind='agentMessage',text='完成回复')],next=5,more=False)
         elif args['offset'][0]=='0':
-            data=dict(items=[dict(turn='a',key=1,kind='userMessage',settings=dict(model='Astra',effort='high'),duration=84000,text='帮我核对远控连接和音频传输。'),dict(turn='a',key=2,kind='commandExecution',label='cargo test --release',text='Tests passed',exit=0),dict(turn='a',key=3,kind='fileChange',changes=[dict(path='src/audio.rs',diff='+sample\n-a')])],next=4,more=True)
+            data=dict(live=True,items=[dict(turn='a',key=1,kind='userMessage',settings=dict(model='Astra',effort='high'),duration=84000,text='帮我核对远控连接和音频传输。'),dict(turn='a',key=2,kind='commandExecution',label='cargo test --release',text='Tests passed',exit=0),dict(turn='a',key=3,kind='fileChange',changes=[dict(path='src/audio.rs',diff='+sample\n-a')])],next=4,more=True)
         else:
-            data=dict(items=[dict(turn='a',key=4,kind='agentMessage',text='### 连接测试\n\n|项目|状态|\n|---|---|\n|音频|正常|\n\n采样率 $f_s=48000$ Hz。\n\n```mermaid\nflowchart LR\nA[电脑] --> B[手机]\n```\n\n<img src=x onerror=alert(1)>',media=[dict(mime='image/png',size=38000,id='pic'),dict(mime='video/webm',size=len(video),id='clip')])],next=5,more=False)
+            data=dict(live=True,items=[dict(turn='a',key=4,kind='agentMessage',text='### 连接测试\n\n|项目|状态|\n|---|---|\n|音频|正常|\n\n采样率 $f_s=48000$ Hz。\n\n```mermaid\nflowchart LR\nA[电脑] --> B[手机]\n```\n\n<img src=x onerror=alert(1)>',media=[dict(mime='image/png',size=38000,id='pic'),dict(mime='video/webm',size=len(video),id='clip')])],next=5,more=False)
         route.fulfill(json=data)
     elif u.path=='/media/clip':
         header=route.request.headers.get("range","bytes=0-")
@@ -67,6 +72,14 @@ with sync_playwright() as p:
         }""")
         assert page.locator('#download').get_attribute('href')=='/save/clip'
         print('Video playback, seek and save targets OK')
+        page.locator('#dismiss').click()
+    state['rev']=1
+    page.get_by_text('完成回复',exact=True).first.wait_for(timeout=10000)
+    assert page.locator('article.agent').count()==1 and not page.locator('table').count()
+    state['rev']=2
+    page.locator('#inbox').wait_for(timeout=10000)
+    assert page.locator('#history').inner_text()==''
+    print('Updated same item in place and closed a deleted thread')
     assert not errors,errors
     print("reader OK: 3 rows, filters, pagination, math, diagrams, table, image, sanitization")
     b.close()

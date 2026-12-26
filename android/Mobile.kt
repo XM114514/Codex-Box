@@ -129,7 +129,18 @@ private class Surface(val a: Activity) {
             LinearLayout.LayoutParams(dp(34),dp(4)).apply {gravity=Gravity.CENTER_HORIZONTAL})
         if(title.isNotEmpty())container.append(text(title,21,ink,true).apply {gravity=Gravity.CENTER},15)
         body(d,container)
-        val scroll=ScrollView(a).apply {isVerticalScrollBarEnabled=false;addView(container)}
+        val scroll=ScrollView(a).apply {
+            isVerticalScrollBarEnabled=title=="隐私模式"
+            if(isVerticalScrollBarEnabled){
+                isScrollbarFadingEnabled=false
+                scrollBarStyle=View.SCROLLBARS_INSIDE_INSET
+                if(Build.VERSION.SDK_INT>=29){
+                    verticalScrollbarThumbDrawable=Sheet.round(a,0x819097a6.toInt(),4)
+                    scrollBarSize=dp(4)
+                }
+            }
+            addView(container)
+        }
         shell.append(scroll)
         root.append(shell)
         d.setContentView(root)
@@ -285,6 +296,15 @@ private class Surface(val a: Activity) {
             buttons[key]=item
             p.append(item,8)
         }
+        caption(p,"退出控制后")
+        val exit=column()
+        for((key,label) in listOf("exitMute" to "受控端静音","exitLock" to "锁定受控端")){
+            val switch=SoftSwitch(a,!demo&&a.prefs().getBoolean(key,false)){
+                if(!demo){a.prefs().edit().putBoolean(key,it).apply();Link.exitChanged()}
+            }.apply {contentDescription=label}
+            row(exit,label,extra=switch){switch.toggle()}
+        }
+        p.append(exit,4)
         p.append(waiting,12)
         cancel(d,p)
         if(!demo&&Link.online())Remote.sync(a)
@@ -305,7 +325,7 @@ private class Surface(val a: Activity) {
                     demo -> "示例预览"
                     busy -> "等待电脑确认显示状态…"
                     Remote.startingSound() || (Remote.playing() && !Remote.audible()) -> "正在连接声音…"
-                    else -> "开启时自动进入电脑控制，退出后恢复。\n关闭显示器需要单屏支持 DDC/CI。"
+                    else -> "显示可单独开启，离开前台或断线会自动恢复。关闭显示器需单屏支持 DDC/CI。\n声音需进入电脑控制。退出或连接中断后执行所选操作。"
                 }
                 if(waiting.text!=info)waiting.text=info
                 p.postDelayed(this,120)

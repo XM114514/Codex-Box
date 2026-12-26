@@ -9,6 +9,10 @@ use std::{
 };
 unsafe extern "C" {
     fn box_audio() -> i32;
+    fn box_mute() -> bool;
+}
+pub fn mute() -> bool {
+    unsafe { box_mute() }
 }
 pub fn guard() -> i32 {
     unsafe { box_audio() }
@@ -17,6 +21,16 @@ pub struct Sound {
     child: Child,
     pipe: ChildStdin,
     samples: Arc<Mutex<Vec<u8>>>,
+}
+impl Drop for Sound {
+    fn drop(&mut self) {
+        // Wait for the loopback guard to restore its old state before an exit mute.
+        let _ = self.pipe.write_all(b"!");
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(2600);
+        while matches!(self.child.try_wait(), Ok(None)) && std::time::Instant::now() < until {
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 }
 impl Sound {
     pub fn start() -> Result<Self> {

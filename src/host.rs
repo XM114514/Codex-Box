@@ -25,9 +25,9 @@ pub fn info() -> Value {
         .unwrap_or_else(|| json!({"os":"Windows"}))
 }
 
-pub fn action(shield: &mut Option<Shield>, name: &str, streaming: bool) -> Result<Value> {
+pub fn action(shield: &mut Option<Shield>, name: &str, display_allowed: bool) -> Result<Value> {
     if matches!(name, "displayOff" | "privacyScreen") {
-        ensure!(streaming, "请先进入电脑控制，再从操作菜单开启防窥");
+        ensure!(display_allowed, "请先进入电脑控制，或更新控制端后单独操作");
         if let Some(current) = shield.as_mut()
             && current.mode == name
             && current.running()

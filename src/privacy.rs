@@ -405,7 +405,7 @@ pub fn guard() -> bool {
 mod tests {
     use super::*;
     #[test]
-    fn display_requires_stream() {
+    fn display_requires_stream_or_explicit_independent_grant() {
         let mut guard = None;
         for name in ["displayOff", "privacyScreen", "unsupported"] {
             assert!(crate::host::action(&mut guard, name, false).is_err());

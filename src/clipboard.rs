@@ -1,4 +1,4 @@
-//! Text only. State belongs to a single authorized desktop stream. No history.
+//! Bidirectional text and inbound images. State belongs to a single authorized desktop stream. No history.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::ptr::null_mut;
@@ -17,6 +17,7 @@ trait Board {
     fn revision(&self) -> u32;
     fn read(&self) -> Result<Option<String>, ()>;
     fn write(&self, value: &str) -> Result<u32, ()>;
+    fn image(&self, dib: &[u8]) -> Result<u32, ()>;
 }
 
 struct System;
@@ -75,14 +76,32 @@ impl Board for System {
         let _guard = Open::acquire(false)?;
         unsafe {
             // Password managers can opt out of clipboard history / cloud sync.
-            for name in [
+            for (index, name) in [
                 windows_sys::w!("ExcludeClipboardContentFromMonitorProcessing"),
                 windows_sys::w!("CanIncludeInClipboardHistory"),
                 windows_sys::w!("CanUploadToCloudClipboard"),
-            ] {
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let format = RegisterClipboardFormatW(name);
                 if format != 0 && IsClipboardFormatAvailable(format) != 0 {
-                    return Ok(None);
+                    if index == 0 {
+                        return Ok(None);
+                    }
+                    let handle = GetClipboardData(format);
+                    if handle.is_null() || GlobalSize(handle) < 4 {
+                        return Ok(None);
+                    }
+                    let flag = GlobalLock(handle) as *const u32;
+                    if flag.is_null() {
+                        return Ok(None);
+                    }
+                    let allowed = flag.read_unaligned() == 1;
+                    GlobalUnlock(handle);
+                    if !allowed {
+                        return Ok(None);
+                    }
                 }
             }
             if IsClipboardFormatAvailable(TEXT) == 0 {
@@ -110,21 +129,33 @@ impl Board for System {
         }
     }
     fn write(&self, value: &str) -> Result<u32, ()> {
+        let bytes: Vec<u8> = value
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        self.publish(TEXT, &bytes)
+    }
+    fn image(&self, dib: &[u8]) -> Result<u32, ()> {
+        self.publish(8, dib)
+    }
+}
+impl System {
+    fn publish(&self, kind: u32, bytes: &[u8]) -> Result<u32, ()> {
         let _guard = Open::acquire(true)?;
-        let utf: Vec<u16> = value.encode_utf16().chain([0]).collect();
         unsafe {
-            let mem = GlobalAlloc(GMEM_MOVEABLE, utf.len() * 2);
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
             if mem.is_null() {
                 return Err(());
             }
-            let p = GlobalLock(mem) as *mut u16;
+            let p = GlobalLock(mem) as *mut u8;
             if p.is_null() {
                 GlobalFree(mem);
                 return Err(());
             }
-            std::ptr::copy_nonoverlapping(utf.as_ptr(), p, utf.len());
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
             GlobalUnlock(mem);
-            if EmptyClipboard() == 0 || SetClipboardData(TEXT, mem).is_null() {
+            if EmptyClipboard() == 0 || SetClipboardData(kind, mem).is_null() {
                 GlobalFree(mem);
                 return Err(());
             }
@@ -133,10 +164,90 @@ impl Board for System {
     }
 }
 
+// Phone sends deflated, bottom-up 24-bit BGR rows with DWORD alignment.
+// Build the header here, never accept a client-provided clipboard structure.
+const PIXELS: u64 = 4_194_304;
+const PACKED: usize = 14 * 1024 * 1024;
+#[derive(Default)]
+struct Photo {
+    tag: u64,
+    part: u64,
+    data: Vec<u8>,
+    done: bool,
+}
+impl Photo {
+    fn dib(&self, w: u64, h: u64) -> Option<Vec<u8>> {
+        use std::io::Read;
+        if w == 0 || h == 0 || w > 8192 || h > 8192 || w * h > PIXELS {
+            return None;
+        }
+        let len = ((w * 3 + 3) & !3) * h;
+        let mut out = vec![0; 40 + len as usize];
+        for (i, v) in [40, w as u32, h as u32, (24 << 16) | 1, 0, len as u32]
+            .into_iter()
+            .enumerate()
+        {
+            out[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        let mut z = flate2::read::ZlibDecoder::new(self.data.as_slice());
+        z.read_exact(&mut out[40..]).ok()?;
+        (z.read(&mut [0]).ok()? == 0).then_some(out)
+    }
+    fn chunk(&mut self, p: &Value, board: &impl Board) -> Option<Result<Option<u32>, ()>> {
+        let tag = p["image"].as_u64()?;
+        let part = p["part"].as_u64()?;
+        if tag == 0 {
+            return None;
+        }
+        if tag != self.tag && part == 0 {
+            *self = Self {
+                tag,
+                ..Default::default()
+            };
+        }
+        if self.tag != tag || part > self.part {
+            return None;
+        }
+        if part < self.part {
+            return Some(Ok(None));
+        }
+        if self.done {
+            return None;
+        }
+        let raw = p["bytes"].as_str()?;
+        if raw.is_empty() || raw.len() > 13000 {
+            return None;
+        }
+        let data = STANDARD.decode(raw).ok()?;
+        let prior = self.data.len();
+        if prior + data.len() > PACKED {
+            return None;
+        }
+        self.data.extend(data);
+        if p["last"] != true {
+            self.part += 1;
+            return Some(Ok(None));
+        }
+        let dib = self.dib(p["w"].as_u64()?, p["h"].as_u64()?)?;
+        match board.image(&dib) {
+            Ok(v) => {
+                self.data = vec![];
+                self.done = true;
+                self.part += 1;
+                Some(Ok(Some(v)))
+            }
+            Err(()) => {
+                self.data.truncate(prior);
+                Some(Err(()))
+            }
+        }
+    }
+}
 #[derive(Default)]
 pub struct Bridge {
     id: String,
     seen: u32,
+    photo: Photo,
 }
 impl Bridge {
     pub fn exchange(&mut self, params: &Value) -> Value {
@@ -144,11 +255,28 @@ impl Bridge {
     }
     fn process(&mut self, params: &Value, board: &impl Board) -> Value {
         if self.id.is_empty() || params["session"].as_str() != Some(&self.id) {
+            self.photo = Photo::default();
             self.id = format!("{:016x}", rand::random::<u64>());
             self.seen = board.revision();
             return json!({"session":self.id});
         }
+        if params.get("image").is_some() {
+            match self.photo.chunk(params, board) {
+                Some(Ok(seq)) => {
+                    if let Some(v) = seq {
+                        self.seen = v;
+                    }
+                    return json!({"session":self.id,"ack":self.photo.part});
+                }
+                Some(Err(())) => return json!({"session":self.id,"busy":true}),
+                None => {
+                    self.photo = Photo::default();
+                    return json!({"session":self.id,"invalid":true});
+                }
+            }
+        }
         if let Some(payload) = params["put"].as_str() {
+            self.photo = Photo::default();
             let text = (payload.len() <= LIMIT.div_ceil(3) * 4)
                 .then(|| STANDARD.decode(payload).ok())
                 .flatten()
@@ -164,7 +292,7 @@ impl Bridge {
         }
         let now = board.revision();
         if now != 0
-            && now != self.seen
+            && (now != self.seen || params["pull"] == true)
             && let Ok(value) = board.read()
         {
             self.seen = now;
@@ -193,6 +321,11 @@ mod tests {
         fn read(&self) -> Result<Option<String>, ()> {
             Ok(Some(self.text.borrow().clone()))
         }
+        fn image(&self, dib: &[u8]) -> Result<u32, ()> {
+            assert_eq!(&dib[..4], &40u32.to_le_bytes());
+            assert_eq!(&dib[40..], &[0, 0, 255, 0]);
+            self.write("red")
+        }
         fn write(&self, value: &str) -> Result<u32, ()> {
             if self.busy.get() {
                 return Err(());
@@ -201,6 +334,39 @@ mod tests {
             self.seq.set(self.revision() + 1);
             Ok(self.revision())
         }
+    }
+    #[test]
+    fn image_chunk_retry_and_limits() {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::fast());
+        z.write_all(&[0, 0, 255, 0]).unwrap();
+        let raw = z.finish().unwrap();
+        let b = Fake::default();
+        let mut c = Bridge::default();
+        let mut p = c.process(&json!({}), &b);
+        p["image"] = 1.into();
+        p["part"] = 0.into();
+        p["bytes"] = STANDARD.encode(&raw[..3]).into();
+        for _ in 0..2 {
+            assert_eq!(c.process(&p, &b)["ack"], 1);
+        }
+        p["bytes"] = STANDARD.encode(&raw[3..]).into();
+        p["part"] = 1.into();
+        p["last"] = true.into();
+        p["w"] = 1.into();
+        p["h"] = 1.into();
+        b.busy.set(true);
+        assert_eq!(c.process(&p, &b)["busy"], true);
+        b.busy.set(false);
+        for _ in 0..2 {
+            assert_eq!(c.process(&p, &b)["ack"], 2);
+        }
+        assert_eq!(b.revision(), 1);
+        p["image"] = 2.into();
+        p["part"] = 0.into();
+        p["w"] = 9000.into();
+        assert_eq!(c.process(&p, &b)["invalid"], true);
+        assert_eq!(b.revision(), 1);
     }
     #[test]
     fn baseline_bidirectional_no_echo_or_replay() {

@@ -187,7 +187,8 @@ public final class Link implements X509TrustManager {
             @Override public void run(){
                 Activity a=holder.get();
                 if(serial!=displayWatch||epoch!=connectionEpoch||!online()||a==null||a.isDestroyed()||a.isFinishing())return;
-                rpc("box/display",info->ui.post(()->{
+                boolean visible=a.getWindow().getDecorView().getWindowVisibility()==android.view.View.VISIBLE;
+                call("box/display",Remote.args("renew",visible?expected:""),info->ui.post(()->{
                     if(serial!=displayWatch||epoch!=connectionEpoch||a.isDestroyed()||info==null)return;
                     String current=info.optString("displayMode","");
                     if(expected.equals(current)){ui.postDelayed(this,1800);return;}
@@ -483,6 +484,22 @@ public final class Link implements X509TrustManager {
         return new ArrayList<>(found);
     }
 
+    private static volatile String control="";
+    public static void beginControl(){control=java.util.UUID.randomUUID().toString().replace("-","");}
+    public static void endControl(){
+        String id=control;control="";
+        if(!id.isEmpty()&&online())call("box/exit",Remote.args("control",id,"end",true),ignored->{});
+    }
+    private static int exitFlags(){
+        Activity a=screen.get();
+        if(a==null)return 0;
+        SharedPreferences p=a.getSharedPreferences("appearance",0);
+        return (p.getBoolean("exitMute",false)?1:0)|(p.getBoolean("exitLock",false)?2:0);
+    }
+    static void exitChanged(){
+        int f=exitFlags();
+        if(!control.isEmpty()&&online())call("box/exit",Remote.args("control",control,"mute",(f&1)!=0,"lock",(f&2)!=0),ignored->{});
+    }
     public static void desktop(Object request){
         String ticket=desktopTicket;
         if(!resume.isEmpty())try{
@@ -492,6 +509,11 @@ public final class Link implements X509TrustManager {
         try {
             request.getClass().getMethod("header",String.class,String.class)
               .invoke(request,"X-Box-Desktop",ticket);
+            if(!control.isEmpty()){
+                java.lang.reflect.Method header=request.getClass().getMethod("header",String.class,String.class);
+                header.invoke(request,"X-Box-Control",control);
+                header.invoke(request,"X-Box-Exit",String.valueOf(exitFlags()));
+            }
         }catch(Exception ignored){ /* A missing ticket fails closed on the PC. */ }
     }
     public static void connected(JSONObject info) {

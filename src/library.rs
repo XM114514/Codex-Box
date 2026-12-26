@@ -94,16 +94,108 @@ fn valid(id: &str) -> bool {
 fn num(s: &str) -> u64 {
     s.parse().unwrap_or_default()
 }
+mod rollout;
+fn session_file(root: &Path, raw: &str, archived: bool) -> Option<PathBuf> {
+    let base = root
+        .join(if archived {
+            "archived_sessions"
+        } else {
+            "sessions"
+        })
+        .canonicalize()
+        .ok()?;
+    let path = Path::new(raw);
+    if !path.is_absolute() || path.symlink_metadata().ok()?.is_symlink() {
+        return None;
+    }
+    let p = path.canonicalize().ok()?;
+    (p.starts_with(base)
+        && p.extension().is_some_and(|x| x == "jsonl")
+        && p.is_file()
+        && p.metadata().ok()?.len() > 0)
+        .then_some(p)
+}
+#[derive(Default)]
+struct Snapshot {
+    changes: Vec<Vec<String>>,
+    len: u64,
+    projected: u64,
+    modified: u128,
+}
+impl Snapshot {
+    fn capture(root: &Path, id: &str, file: &File) -> Result<Self> {
+        let meta = file.metadata()?;
+        let len = meta.len();
+        let modified = meta
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos();
+        let history = root.join("thread_history_1.sqlite");
+        let mut changes = vec![];
+        let mut projected = 0;
+        if history.is_file() {
+            let state = query(
+                history.clone(),
+                &format!(
+                    "SELECT next_rollout_byte_offset FROM thread_history_projection_state WHERE thread_id='{id}'"
+                ),
+            )?;
+            projected = state.first().map_or(0, |r| num(&r[0]));
+            if projected > 0 && projected <= len {
+                changes = query(
+                    history,
+                    &format!(
+                        "SELECT min(i.rollout_ordinal),i.turn_id,count(*),max(i.rollout_ordinal),sum(i.updated_at_ordinal),t.status,t.duration_ms FROM thread_items i LEFT JOIN thread_turns t ON i.thread_id=t.thread_id AND i.turn_id=t.turn_id WHERE i.thread_id='{id}' AND i.item_type NOT IN ('reasoning','encryptedContent') GROUP BY i.turn_id ORDER BY 1"
+                    ),
+                )?;
+            }
+        }
+        if changes.is_empty() {
+            projected = 0;
+        }
+        Ok(Self {
+            changes,
+            len,
+            projected,
+            modified,
+        })
+    }
+    fn delta(&self, new: &Self) -> Option<u64> {
+        let index = self
+            .changes
+            .iter()
+            .zip(&new.changes)
+            .take_while(|(a, b)| a == b)
+            .count();
+        if index < self.changes.len() || index < new.changes.len() {
+            return Some(
+                [self.changes.get(index), new.changes.get(index)]
+                    .into_iter()
+                    .flatten()
+                    .map(|r| num(&r[0]))
+                    .min()
+                    .unwrap_or(0),
+            );
+        }
+        if (self.len, self.modified, self.projected) == (new.len, new.modified, new.projected) {
+            return None;
+        }
+        if self.projected == 0 || new.projected == 0 || new.len < self.len {
+            return Some(0);
+        }
+        Some(self.changes.last().map_or(0, |r| num(&r[0])))
+    }
+}
 fn list(root: &Path, off: u64) -> Result<Value> {
     let rows = query(
         root.join("state_5.sqlite"),
         &format!(
-            "SELECT t.id,substr(coalesce(nullif(t.name,''),nullif(t.title,''),t.first_user_message),1,240),t.updated_at_ms,t.cwd,p.name,t.archived,t.is_pinned FROM threads t LEFT JOIN projects p ON t.project_id=p.id WHERE {LOCAL} ORDER BY t.updated_at_ms DESC,t.id LIMIT 80 OFFSET {off}"
+            "SELECT t.id,substr(coalesce(nullif(t.name,''),nullif(t.title,''),t.first_user_message),1,240),t.updated_at_ms,t.cwd,p.name,t.archived,t.is_pinned,t.rollout_path FROM threads t LEFT JOIN projects p ON t.project_id=p.id WHERE {LOCAL} AND t.attached_thread_parent_id IS NULL ORDER BY t.updated_at_ms DESC,t.id LIMIT 80 OFFSET {off}"
         ),
     )?;
     let mut list = vec![];
     for r in &rows {
-        if valid(&r[0]) {
+        if valid(&r[0]) && session_file(root, &r[7], r[5] == "1").is_some() {
             let group = if r[4].is_empty() {
                 r[3].rsplit(['\\', '/']).next().unwrap_or("")
             } else {
@@ -162,6 +254,8 @@ impl Media {
 #[derive(Default)]
 pub struct Reader {
     selected: String,
+    snapshot: Snapshot,
+    recovered: Option<Vec<Value>>,
     files: HashMap<String, Media>,
     memory: u64,
 }
@@ -186,6 +280,7 @@ impl Reader {
                 Ok(json!({"data":STANDARD.encode(f.read(offset,BLOCK)?),"size":f.size}))
             }
             Some("open") if valid(id) => self.page(root, id, offset),
+            Some("check") if valid(id) => self.check(root, id),
             _ => bail!("invalid"),
         }
     }
@@ -238,30 +333,76 @@ impl Reader {
         self.files.insert(key.clone(), f);
         Some(json!({"id":key,"size":size,"mime":mime}))
     }
-    fn page(&mut self, root: &Path, id: &str, offset: u64) -> Result<Value> {
+    fn source(root: &Path, id: &str) -> Result<Option<(PathBuf, File)>> {
         ensure!(valid(id));
         let meta = query(
             root.join("state_5.sqlite"),
-            &format!("SELECT t.cwd,t.rollout_path FROM threads t WHERE {LOCAL} AND t.id='{id}'"),
+            &format!(
+                "SELECT t.cwd,t.rollout_path,t.archived FROM threads t WHERE {LOCAL} AND t.attached_thread_parent_id IS NULL AND t.id='{id}'"
+            ),
         )?;
-        let m = meta.first().context("not a local thread")?;
-        let cwd = Path::new(&m[0]);
-        if self.selected != id || offset == 0 {
-            self.selected = id.into();
-            self.files.clear();
-            self.memory = 0;
+        let Some(m) = meta.first() else {
+            return Ok(None);
+        };
+        let Some(path) = session_file(root, &m[1], m[2] == "1") else {
+            return Ok(None);
+        };
+        Ok(Some((PathBuf::from(&m[0]), File::open(path)?)))
+    }
+    fn check(&mut self, root: &Path, id: &str) -> Result<Value> {
+        let Some((_, file)) = Self::source(root, id)? else {
+            *self = Self::default();
+            return Ok(json!({"removed":true}));
+        };
+        if self.selected != id {
+            return Ok(json!({"rewind":0}));
         }
-        let mut log = Path::new(&m[1])
-            .canonicalize()
-            .ok()
-            .filter(|p| {
-                ["sessions", "archived_sessions"].iter().any(|d| {
-                    root.join(d)
-                        .canonicalize()
-                        .is_ok_and(|dir| p.starts_with(dir))
-                }) && p.extension().is_some_and(|x| x == "jsonl")
-            })
-            .and_then(|p| File::open(p).ok());
+        let new = Snapshot::capture(root, id, &file)?;
+        let rewind = self.snapshot.delta(&new);
+        if rewind.is_some() {
+            self.snapshot = new;
+            self.recovered = None;
+        }
+        Ok(json!({"rewind":rewind}))
+    }
+    fn page(&mut self, root: &Path, id: &str, offset: u64) -> Result<Value> {
+        use rollout::LOG;
+        let Some((work, mut log)) = Self::source(root, id)? else {
+            *self = Self::default();
+            return Ok(json!({"removed":true,"items":[]}));
+        };
+        let cwd = work.as_path();
+        if self.selected != id || offset == 0 {
+            *self = Self {
+                selected: id.into(),
+                snapshot: Snapshot::capture(root, id, &log)?,
+                ..Default::default()
+            };
+        }
+        let start = self.snapshot.projected;
+        let end = self.snapshot.len;
+        if start == 0 || offset >= LOG {
+            if self.recovered.is_none() {
+                self.recovered = Some(self.recover(&mut log, start, end, cwd)?);
+            }
+            let tail = self.recovered.as_deref().unwrap_or_default();
+            let index = offset.saturating_sub(LOG) as usize;
+            let mut items = vec![];
+            let mut size = 0;
+            for event in tail.iter().skip(index).take(32) {
+                let mut event = event.clone();
+                event["ordinal"] = (LOG + index as u64 + items.len() as u64).into();
+                size += event.to_string().len();
+                items.push(event);
+                if size >= 384000 {
+                    break;
+                }
+            }
+            let next = index + items.len();
+            return Ok(
+                json!({"live":true,"items":items,"next":LOG+next as u64,"more":next<tail.len(),"fallback":true}),
+            );
+        }
         let rows = query(
             root.join("thread_history_1.sqlite"),
             &format!(
@@ -275,6 +416,7 @@ impl Reader {
         for r in &rows {
             let item: Value = serde_json::from_str(&r[1])?;
             let mut event = self.visible(&item, cwd);
+            event["ordinal"] = num(&r[0]).into();
             event["time"] = num(&r[2]).into();
             event["turn"] = r[3].clone().into();
             event["key"] = r[8].clone().into();
@@ -282,9 +424,7 @@ impl Reader {
                 prev = r[3].clone();
                 event["duration"] = num(&r[4]).into();
                 event["status"] = r[6].clone().into();
-                if let Some(f) = log.as_mut() {
-                    event["settings"] = settings(f, num(&r[5])).unwrap_or(Value::Null);
-                }
+                event["settings"] = settings(&mut log, num(&r[5])).unwrap_or(Value::Null);
             }
             size += event.to_string().len();
             events.push(event);
@@ -293,7 +433,11 @@ impl Reader {
                 break;
             }
         }
-        Ok(json!({"items":events,"next":next,"more":rows.len()==32||events.len()<rows.len()}))
+        let more = rows.len() == 32 || events.len() < rows.len();
+        if !more && start < end {
+            next = LOG;
+        }
+        Ok(json!({"live":true,"items":events,"next":next,"more":more||start<end}))
     }
     fn visible(&mut self, item: &Value, cwd: &Path) -> Value {
         let kind = item["type"].as_str().unwrap_or("");
@@ -446,6 +590,107 @@ fn settings(f: &mut File, pos: u64) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn detects_in_place_changes_and_deletions() {
+        let mut snap = Snapshot::default();
+        snap.changes = vec![vec!["1".into(), "a".into()], vec!["17".into(), "b".into()]];
+        let mut new = Snapshot {
+            changes: snap.changes.clone(),
+            ..Default::default()
+        };
+        assert_eq!(snap.delta(&new), None);
+        new.changes[1].push("complete".into());
+        assert_eq!(snap.delta(&new), Some(17));
+        new.changes.pop();
+        assert_eq!(snap.delta(&new), Some(17));
+    }
+    #[test]
+    fn projection_and_current_file_agree() {
+        #[link(name = "winsqlite3", kind = "raw-dylib")]
+        unsafe extern "C" {
+            fn sqlite3_exec(
+                db: *mut c_void,
+                sql: *const c_char,
+                callback: *const c_void,
+                data: *mut c_void,
+                err: *mut *mut c_char,
+            ) -> c_int;
+        }
+        fn fixture(path: &Path, sql: &str) {
+            let name = CString::new(path.to_str().unwrap()).unwrap();
+            let query = CString::new(sql).unwrap();
+            let mut db = ptr::null_mut();
+            unsafe {
+                assert_eq!(sqlite3_open_v2(name.as_ptr(), &mut db, 6, ptr::null()), 0);
+                let rc = sqlite3_exec(
+                    db,
+                    query.as_ptr(),
+                    ptr::null(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                );
+                sqlite3_close(db);
+                assert_eq!(rc, 0);
+            }
+        }
+        let root = std::env::temp_dir().join(format!("box-library-{:x}", rand::random::<u64>()));
+        std::fs::create_dir(&root).unwrap();
+        let dir = root.join("sessions");
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("fixture.jsonl");
+        let id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        let state = root.join("state_5.sqlite");
+        let db = root.join("thread_history_1.sqlite");
+        let log =
+            json!({"type":"event_msg","payload":{"type":"agent_message","message":"current"}})
+                .to_string();
+        std::fs::write(&file, &log).unwrap();
+        let path = file.to_str().unwrap().replace('\'', "''");
+        fixture(&state,&format!("CREATE TABLE threads(id,name,title,first_user_message,updated_at_ms,cwd,archived,is_pinned,project_id,source,thread_source,rollout_path,attached_thread_parent_id);
+            CREATE TABLE projects(id,name);
+            INSERT INTO threads VALUES('{id}','test','','',1,'',0,0,NULL,'vscode','user','{path}',NULL);"));
+        let item = json!({"type":"agentMessage","text":"first"});
+        fixture(&db,&format!("CREATE TABLE thread_items(thread_id,turn_id,item_id,rollout_ordinal,created_at_ms,item_type,item_json,updated_at_ordinal);
+            CREATE TABLE thread_turns(thread_id,turn_id,duration_ms,rollout_byte_offset,status,started_at);
+            CREATE TABLE thread_history_projection_state(thread_id,next_rollout_byte_offset);
+            INSERT INTO thread_history_projection_state VALUES('{id}',{});
+            INSERT INTO thread_items VALUES('{id}','turn','1',7,1,'agentMessage','{item}',7);",log.len()));
+        let mut reader = Reader::default();
+        assert_eq!(
+            list(&root, 0).unwrap()["items"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(
+            reader.page(&root, id, 0).unwrap()["items"][0]["text"],
+            "first"
+        );
+        assert!(reader.check(&root, id).unwrap()["rewind"].is_null());
+        let item = json!({"type":"agentMessage","text":"revised"});
+        fixture(
+            &db,
+            &format!("UPDATE thread_items SET item_json='{item}',updated_at_ordinal=8"),
+        );
+        assert_eq!(reader.check(&root, id).unwrap()["rewind"], 7);
+        assert_eq!(
+            reader.page(&root, id, 7).unwrap()["items"][0]["text"],
+            "revised"
+        );
+        fixture(
+            &db,
+            "UPDATE thread_history_projection_state SET next_rollout_byte_offset=10000",
+        );
+        assert_eq!(
+            reader.page(&root, id, 0).unwrap()["items"][0]["text"],
+            "current"
+        );
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(reader.check(&root, id).unwrap()["removed"], true);
+        assert_eq!(list(&root, 0).unwrap()["items"], json!([]));
+        std::fs::remove_file(state).unwrap();
+        std::fs::remove_file(db).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
     #[test]
     fn scope_and_messages() {
         let mut r = Reader::default();

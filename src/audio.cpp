@@ -24,6 +24,22 @@ static bool sendBytes(const void* data,DWORD bytes){
     DWORD written=0;
     return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),data,bytes,&written,nullptr) && written==bytes;
 }
+extern "C" bool box_mute() {
+    HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)return false;
+    bool ok=false;
+    {
+        ComPtr<IMMDeviceEnumerator> devices;
+        ComPtr<IMMDevice> speaker;
+        ComPtr<IAudioEndpointVolume> volume;
+        ok=SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices))) &&
+           SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender,eConsole,&speaker)) &&
+           SUCCEEDED(speaker->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,(void**)volume.GetAddressOf())) &&
+           SUCCEEDED(volume->SetMute(TRUE,nullptr));
+    }
+    if(SUCCEEDED(init))CoUninitialize();
+    return ok;
+}
 static std::atomic<ULONGLONG> lease;
 static bool live(){return GetTickCount64()<lease.load();}
 static void reader(){

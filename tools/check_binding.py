@@ -59,11 +59,15 @@ public class Handler {
     public boolean postDelayed(Runnable r,long ms){delayed=r;return true;}
     public boolean post(Runnable r){r.run();return true;}
 }""",
+"android/view/Window": """public class Window {
+    public View getDecorView(){return new View();}
+}""",
 "android/app/Activity": """
 import android.content.SharedPreferences;
 import java.util.*;
 import java.lang.reflect.Proxy;
 public class Activity extends android.content.Context {
+    public android.view.Window getWindow(){return new android.view.Window();}
     private static Map<String,Object> data=new HashMap<>();
     public boolean isFinishing(){return false;}
     public boolean isDestroyed(){return false;}
@@ -103,7 +107,7 @@ public class BindingTest {
         int statusReads;
         public void rpc(String name,JSONObject params,kotlin.jvm.functions.Function2 callback){
             if(name.equals("box/display")){
-                statusReads++;
+                assert params.has("renew");statusReads++;
                 callback.invoke(new JSONObject().put("displayMode",mode),null);
                 return;
             }
@@ -213,7 +217,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1130"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1140"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

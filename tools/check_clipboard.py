@@ -25,6 +25,7 @@ public class View {
 """,
 "android/app/Activity": """
 public class Activity {
+    public android.content.ContentResolver getContentResolver(){return new android.content.ContentResolver();}
     public final android.content.ClipboardManager board=new android.content.ClipboardManager();
     public <T>T getSystemService(Class<T> kind){return kind.cast(board);}
     public boolean isDestroyed(){return false;}
@@ -37,7 +38,34 @@ public class PersistableBundle {
     public boolean getBoolean(String name,boolean fallback){return sensitive;}
 }
 """,
-"android/net/Uri":"public class Uri {}",
+"android/net/Uri":'public class Uri {public String getScheme(){return "content";}}',
+"android/content/ContentResolver":"""
+public class ContentResolver {
+    public String getType(android.net.Uri uri){return "image/png";}
+    public java.io.InputStream openInputStream(android.net.Uri uri){return new java.io.ByteArrayInputStream(new byte[0]);}
+}""",
+"android/graphics/Rect":"public class Rect {}",
+"android/graphics/Bitmap":"""
+public class Bitmap {
+    public enum Config {ARGB_8888}
+    public int getWidth(){return 1;}
+    public int getHeight(){return 2;}
+    public void getPixels(int[] pixels,int off,int stride,int x,int y,int w,int h){
+        pixels[0]=y==1?0xffff0000:0xff0000ff;
+    }
+    public void recycle(){}
+}""",
+"android/graphics/BitmapFactory":"""
+public class BitmapFactory {
+    public static class Options{
+        public int outWidth,outHeight,inSampleSize;
+        public boolean inJustDecodeBounds;
+        public Bitmap.Config inPreferredConfig;
+    }
+    public static Bitmap decodeStream(java.io.InputStream in,Rect r,Options o){
+        o.outWidth=1;o.outHeight=2;return o.inJustDecodeBounds?null:new Bitmap();
+    }
+}""",
 "android/content/Intent":"public class Intent {}",
 "android/content/ClipDescription": """
 public class ClipDescription {
@@ -80,6 +108,7 @@ public class ClipboardManager {
 """,
 "android/util/Base64": """
 public class Base64 {
+    public static String encodeToString(byte[] b,int o,int n,int flags){return encodeToString(java.util.Arrays.copyOfRange(b,o,o+n),flags);}
     public static String encodeToString(byte[] b,int flags){return java.util.Base64.getEncoder().encodeToString(b);}
     public static byte[] decode(String s,int flags){return java.util.Base64.getDecoder().decode(s);}
 }
@@ -96,15 +125,22 @@ class Link {
     }
 }
 class Remote {
+    static void show(android.app.Activity a,String text){}
     static JSONObject args(Object... parts){
         return new JSONObject().put((String)parts[0],parts[1]);
     }
 }
 public class ClipTest {
-    public static void main(String[] args){
+    public static void main(String[] args)throws Exception{
         android.app.Activity a=new android.app.Activity();
         android.view.View v=new android.view.View();
         ClipboardManager b=a.board;
+        ClipImage image=ClipImage.read(a,new android.net.Uri());
+        try(java.util.zip.InflaterInputStream pixels=new java.util.zip.InflaterInputStream(new java.io.ByteArrayInputStream(image.bytes))){
+            assert image.width==1&&image.height==2;
+            assert java.util.Arrays.equals(pixels.readAllBytes(),new byte[]{0,0,-1,0,-1,0,0,0});
+        }
+        System.out.println("Phone image orientation, BGR, compression and padding OK");
         ClipboardSync.start(a,v);
         Link.reply=new JSONObject().put("enabled",false);
         v.next.run();assert b.reads==0&&b.listener==null;
@@ -120,9 +156,18 @@ public class ClipTest {
         password.desc.extras.sensitive=true;
         int before=b.reads;b.setPrimaryClip(password);v.next.run();
         assert b.reads==before&&!Link.received.has("put");
-        v.focus=false;b.setPrimaryClip(ClipData.newPlainText("","background"));v.next.run();
+        v.focus=false;v.next.run();
+        ClipData bg=ClipData.newPlainText("","background");
+        bg.desc.when+=3000;b.setPrimaryClip(bg);v.next.run();
         assert b.listener==null&&b.reads==before;
-        v.focus=true;v.next.run();assert !Link.received.has("put");
+        v.focus=true;
+        Link.reply=new JSONObject().put("paused",true);
+        v.next.run();assert Link.received.getString("put").equals("YmFja2dyb3VuZA==");
+        Link.reply=new JSONObject().put("session","1");
+        v.next.run();assert Link.received.getString("put").equals("YmFja2dyb3VuZA==");
+        v.next.run();assert !Link.received.has("put");
+        ClipboardSync.manual(a,true);v.next.run();assert Link.received.getBoolean("pull");
+        ClipboardSync.manual(a,false);v.next.run();assert Link.received.has("put");
         v.listener.onViewDetachedFromWindow(v);
         assert v.next==null&&b.listener==null;
         System.out.println("Foreground, two-way sync, no echo, sensitive flag, focus loss and detach OK");
@@ -130,7 +175,7 @@ public class ClipTest {
 }
 """
 }
-cp = os.pathsep.join(['.work/android/java1130','.work/deps/json-test.jar'])
+cp = os.pathsep.join(['.work/android/java1140','.work/deps/json-test.jar'])
 with TemporaryDirectory(dir='.work') as folder:
     files=[]
     for name,src in sources.items():

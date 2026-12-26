@@ -107,7 +107,7 @@ final class Cloud{
         JSONArray rows=d.getJSONArray("items"),out=new JSONArray();
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
-            if(row.optBoolean("is_archived"))continue;
+            if(row.optBoolean("is_archived")||row.optBoolean("is_deleted")||!row.optBoolean("is_visible",true)||!row.isNull("deleted_at"))continue;
             String time=row.optString("update_time","");
             long at=0;try{at=java.time.Instant.parse(time).toEpochMilli();}catch(Exception ignored){}
             out.put(args("id",row.optString("id"),"title",row.optString("title","Chat"),"time",at,"cloud",true,"project","ChatGPT"));

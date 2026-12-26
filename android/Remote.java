@@ -61,9 +61,6 @@ public final class Remote {
             if(!("normal".equals(mode)||"privacyScreen".equals(mode)||"displayOff".equals(mode)))return false;
             if(pending&&!"normal".equals(mode)){show(a,"正在更新显示状态");return true;}
             int serial=++sequence;
-            if(!"normal".equals(mode)&&field("desk").get(a)==null){
-                Method open=base().getDeclaredMethod("openDesktop");open.setAccessible(true);open.invoke(a);
-            }
             pending=true;
             ui.postDelayed(()->{if(sequence==serial&&pending){++sequence;pending=false;sync(a);show(a,"等待电脑响应超时");}},21000);
             submit(a,mode,serial,Link.epoch(),32);
@@ -78,14 +75,17 @@ public final class Remote {
             if(!"normal".equals(mode)){
                 boolean active=false;
                 try{active=field("desk").get(a)!=null;}catch(Exception ignored){}
-                if(!active||state==null||retries<=0){
+                if(!active && (state==null||!state.optBoolean("standalone"))){
+                    pending=false;show(a,"请更新电脑端，或进入电脑控制后使用");return;
+                }
+                if(state==null||retries<=0){
                     pending=false;show(a,"未收到电脑画面，请检查电脑端允许控制");sync(a);return;
                 }
-                if(!state.optBoolean("streaming")){
+                if(active&&!state.optBoolean("streaming")){
                     ui.postDelayed(()->submit(a,mode,serial,epoch,retries-1),300);return;
                 }
             }
-            Link.call("box/control",args("action",mode),reply->{
+            Link.call("box/control",args("action",mode,"standalone",state!=null&&state.optBoolean("standalone")),reply->{
                 if(serial!=sequence)return;
                 pending=false;
                 if(reply==null||!reply.optBoolean("accepted")||!mode.equals(reply.optString("displayMode"))){

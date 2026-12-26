@@ -18,7 +18,7 @@ def lookup(label, *, tap=False):
         root=ET.fromstring(device.dump_hierarchy(compressed=False))
         for node in root.iter('node'):
             attrs=node.attrib
-            if label=='隐藏邮箱' and attrs.get('checkable')!='true':
+            if label in ('隐藏邮箱','锁定受控端','受控端静音') and attrs.get('checkable')!='true':
                 continue
             if label in (attrs.get('text'),attrs.get('content-desc')):
                 if tap:
@@ -91,6 +91,20 @@ if __name__=='__main__':
         tap('体验遥控示例')
         time.sleep(1.2)
         shell('input','swipe',500,1500,500,530,380)
+        tap('隐私模式')
+        tap('关闭显示器')
+        assert lookup('关闭显示器')['selected']=='true'
+        tap('隐私屏保')
+        assert lookup('关闭显示器')['selected']=='false'
+        assert lookup('隐私屏保')['selected']=='true'
+        tap('隐私屏保')
+        assert lookup('隐私屏保')['selected']=='false'
+        shell('input','swipe',520,1610,520,930,360)
+        tap('受控端静音')
+        assert lookup('受控端静音')['checked']=='true'
+        tap('锁定受控端')
+        assert lookup('锁定受控端')['checked']=='true'
+        tap('取消')
         tap('远程关机')
         lookup('确认关闭电脑？')
         tap('继续')

@@ -111,7 +111,7 @@ final class Reader extends WebViewClient {
                 long offset=Long.parseLong(u.getQueryParameter("offset"));
                 if(offset<0)throw new IOException();
                 JSONObject out;
-                if("list".equals(op)||"open".equals(op)){
+                if("list".equals(op)||"open".equals(op)||"check".equals(op)){
                     out=request(args("op",op,"id",id,"offset",offset));
                     if("list".equals(op)){
                         JSONObject acct=out.optJSONObject("account");out.remove("account");
