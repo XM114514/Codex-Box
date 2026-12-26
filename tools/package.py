@@ -19,7 +19,7 @@ def archive(name,files,parent):
         print(dest.name,len(z.namelist()),'entries',dest.stat().st_size,'bytes')
     return dest
 source=[base/p for p in ['.gitignore','Cargo.toml','Cargo.lock','build.rs','build.ps1','README.md','THIRD-PARTY.txt','index.html','tauri.conf.json','tsconfig.json','vite.config.js','package.json','package-lock.json']]
-source.extend(base/p for p in ['.gitattributes','AGENTS.md','md/项目概述.md','.github/workflows/release.yml'])
+source.extend(base/p for p in ['.gitattributes','AGENTS.md','md/项目概述.md','.github/workflows/release.yml','.github/workflows/mobile-smoke.yml'])
 for folder,ext in [('src',['.rs','.cpp']),('icons',['.png','.ico','.rgba']),('android',['.kt','.java','.py','.js','.css','.html','.mjs']),('tools',['.py','.ps1','.java']),('ui',['.css','.tsx','.ts'])]:
     source.extend(p for p in (base/folder).rglob('*') if p.suffix in ext and p.is_file())
 s=archive('CodexBox-0.5.1-source.zip',source,base)
