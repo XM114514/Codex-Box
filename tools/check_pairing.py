@@ -54,6 +54,15 @@ def check(pw):
             page.get_by_text('已是最新版本',exact=True).wait_for(timeout=30000)
             page.get_by_role('button',name='关闭',exact=True).last.click()
             print('automatic update check OK',flush=True)
+        if '--check-wake' in sys.argv[2:]:
+            page.get_by_title('设置',exact=True).click()
+            page.get_by_role('switch',name='允许控制').wait_for()
+            assert page.get_by_role('switch',name='允许控制').is_disabled()
+            page.get_by_text('检测网卡',exact=True).click()
+            page.locator('.wolqr svg').wait_for(timeout=45000)
+            assert page.locator('.flag').count()==4
+            print('physical NIC wake check and QR OK',flush=True)
+            page.get_by_text('返回设备',exact=True).click()
         url=page.locator('.netdata .row b').first.inner_text()
         dest=urlsplit(url)
         cert=ssl.get_server_certificate((dest.hostname,dest.port),timeout=5)

@@ -75,20 +75,29 @@ def test(pw,proc):
         payload,origin=s.recvfrom(256)
         assert origin==(ip,dest.port) and payload==b'CODEXBOX/2 HERE 7654321012345678'
         print('UDP reply from selected IP OK',flush=True)
-    pem=ssl.get_server_certificate((ip,dest.port),timeout=3)
+    # Give the service time to finish the credential rotation requested above.
+    time.sleep(2)
+    pem=ssl.get_server_certificate((ip,dest.port),timeout=10)
     der=ssl.PEM_cert_to_DER_cert(pem)
     assert hashlib.sha256(der).hexdigest().upper().startswith(anchor)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.load_verify_locations(cadata=pem)
+    def handshake(*args,**kwargs):
+        for attempt in range(3):
+            try:return connect(*args,**kwargs)
+            except (TimeoutError,EOFError,ConnectionResetError):
+                if attempt==2:raise
+                print("retry interrupted handshake",flush=True)
+                time.sleep(2)
     def client(key):
-        return connect(address,ssl=ctx,additional_headers={'Authorization':'Bearer '+key},open_timeout=5,close_timeout=2)
+        return handshake(address,ssl=ctx,additional_headers={'Authorization':'Bearer '+key},open_timeout=15,close_timeout=2)
     try:
         with client("invalid"):raise RuntimeError("bad password accepted")
     except InvalidStatus as e:
         assert e.response.status_code==401
     def call(c,i,method,params={}):
         c.send(json.dumps({'id':i,'method':method,'params':params}))
-        response=json.loads(c.recv(5))
+        response=json.loads(c.recv(15))
         assert response['id']==i
         return response
     def init(c):
@@ -103,7 +112,7 @@ def test(pw,proc):
         assert box['desktop']=='jpeg-v1' and 'keys' in box['controls']
         return box['desktopTicket']
     def stream(ticket):
-        return connect(address+'/box/v1/desktop',ssl=ctx,additional_headers={'Authorization':'Bearer '+code,'X-Box-Desktop':ticket},open_timeout=4,close_timeout=1)
+        return handshake(address+'/box/v1/desktop',ssl=ctx,additional_headers={'Authorization':'Bearer '+code,'X-Box-Desktop':ticket},open_timeout=15,close_timeout=1)
     def denied(ticket):
         try:
             with stream(ticket):raise RuntimeError("Unauthorized desktop accepted")

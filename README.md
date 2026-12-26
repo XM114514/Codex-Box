@@ -64,6 +64,9 @@
 
 ## 开发与验证
 
+- 构建 APK 后运行 `python tools/check_binding.py`，测试直接加载本次 APK 的 Java 编译产物，用内存中的偏好、密钥库替身和模拟服务器验证取消、旧回调、重开与恢复。需要下述 org.json 测试依赖。测试不读取手机或真实配对数据。
+- 如当前使用已开启唤醒功能的有线网卡，可给 `tools/check_pairing.py` 追加 `--check-wake`，检查 PC 程序的只读检测、状态与二维码显示。此选项不发送唤醒包。
+
 - 运行 `cargo test --release --locked loopback_1080p -- --ignored --nocapture` 进行可复现的 1080p 本机吞吐测试。使用内存测试图和本机 WSS 连接，校验图像尺寸，输出 120 帧的平均帧率和 JPEG 负载速率。测试不访问桌面、手机或真实配对文件。
 
 - 使用 JDK 21 和测试依赖 org.json 20250517 运行离线重置测试。将 jar 放在 .work/deps/json-test.jar 后执行下列命令。测试使用合成响应，不访问真实账号。
