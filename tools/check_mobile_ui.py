@@ -134,6 +134,16 @@ if __name__=='__main__':
         lookup('确认关机')
         tap('返回')
         lookup('远程关机')
+        shell('input','swipe',510,520,510,1700,420)
+        tap('电脑控制')
+        lookup('远程桌面画面')
+        tap('键盘')
+        lookup('电脑快捷键')
+        lookup('回车')
+        shell('input','text','hello')
+        tap('完成')
+        lookup('远程桌面画面')
+        print('Native IME opened and dismissed in offline preview',flush=True)
     finally:
         crash=shell('logcat','-b','crash','-d','-t','24')
         if 'cn.elaina.codexbox' in crash:
