@@ -54,10 +54,10 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.1'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.2'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
-    assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
+    assert set(('keys','lock','shutdown','normal','displayOff','privacyScreen'))<=set(info['controls'])
     assert info['hardware'].get('os') and info['name'] and not info['codex']
     c.send('{"method":"initialized"}')
     page.get_by_text('手机已连接',exact=True).wait_for()

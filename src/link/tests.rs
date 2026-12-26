@@ -222,6 +222,14 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         let mut c=connect(&server,token).await?;
         let ticket=init(&mut c).await?;
         assert!(server.snapshot().desktop_allowed);
+        c.send(Message::text(r#"{"method":"box/display","id":41}"#)).await?;
+        let status:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(status["result"]["displayMode"],"normal");
+        assert_eq!(status["result"]["streaming"],false);
+        c.send(Message::text(r#"{"method":"box/control","params":{"action":"displayOff"},"id":42}"#)).await?;
+        let rejected:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(rejected["error"]["code"],-32003);
+        assert!(rejected["error"]["message"].as_str().unwrap().contains("先进入电脑控制"));
         let desktop=request(&server,token,Some(&ticket)).await?;
         drop(desktop);
         c.send(Message::text(r#"{"method":"box/control","params":{"action":"normal"},"id":6}"#)).await?;

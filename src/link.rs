@@ -67,7 +67,7 @@ pub struct Status {
 struct Session {
     forgotten: bool,
     record: Option<crate::pairing::Pair>,
-    shield: Option<crate::host::Shield>,
+    shield: Option<crate::privacy::Shield>,
     storage: Option<std::path::PathBuf>,
     start: Instant,
     secret: String,
@@ -454,6 +454,11 @@ async fn stream_desktop(
                 break;
             }
             timeout(Duration::from_secs(3), sink.send(Message::binary(jpeg))).await??;
+            let mut s = state.lock().unwrap();
+            if s.current == id && s.shield.as_mut().is_some_and(|guard| !guard.renew()) {
+                s.shield = None;
+                s.note = "防窥已结束，请核对本地显示器".into();
+            }
         }
         Ok::<(), anyhow::Error>(())
     };
@@ -491,6 +496,7 @@ async fn stream_desktop(
     if !revoked.has_changed().unwrap_or(true) {
         let mut s = state.lock().unwrap();
         if s.current == id && s.allowed {
+            s.shield = None;
             s.streaming = false;
             s.note = if result.is_ok() {
                 "已停止传输，本次连接仍允许远控"
@@ -698,11 +704,16 @@ async fn serve(
                                 s.forgotten=true;
                                 serde_json::json!({"id":request["id"],"result":{"removed":true}})
                             }else{serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":"解除失败"}})}
+                        }else if request["method"]=="box/display" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            let mode=s.shield.as_mut().and_then(|g| g.running().then_some(g.mode)).unwrap_or("normal");
+                            serde_json::json!({"id":request["id"],"result":{"displayMode":mode,"streaming":s.streaming}})
                         }else if request["method"]=="box/control" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
                             let name=request["params"]["action"].as_str().unwrap_or_default();
                             let result=if s.allowed && s.current==id && s.record.is_some(){
-                                crate::host::action(&mut s.shield,name)
+                                let streaming=s.streaming;
+                                crate::host::action(&mut s.shield,name,streaming)
                             }else{Err(anyhow::anyhow!("请在电脑上允许此手机控制"))};
                             match result{
                                 Ok(v)=>serde_json::json!({"id":request["id"],"result":v}),

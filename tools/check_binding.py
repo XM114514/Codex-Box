@@ -165,7 +165,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1101"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1102"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

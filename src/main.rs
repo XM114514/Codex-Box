@@ -7,12 +7,16 @@ mod host;
 mod link;
 mod pairing;
 mod panel;
+mod privacy;
 mod protocol;
 mod settings;
 mod tray;
 mod update;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--display-guard") {
+        std::process::exit(if privacy::guard() { 0 } else { 1 });
+    }
     if std::env::args().nth(1).as_deref() == Some("--panel") {
         if let Err(e) = panel::run() {
             tray::alert(&format!("无法打开管理面板。请检查 WebView2。\n{e}"))

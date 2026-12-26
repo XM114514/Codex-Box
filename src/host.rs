@@ -1,17 +1,7 @@
+use crate::privacy::Shield;
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{
-    os::windows::process::CommandExt,
-    process::Command,
-    ptr::{null, null_mut},
-    sync::{OnceLock, mpsc},
-    thread,
-    time::Duration,
-};
-use windows_sys::Win32::{
-    Graphics::Gdi::*,
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
-};
+use std::{os::windows::process::CommandExt, process::Command, sync::OnceLock, thread};
 
 static INFO: OnceLock<Value> = OnceLock::new();
 pub fn inventory() -> Value {
@@ -35,86 +25,27 @@ pub fn info() -> Value {
         .unwrap_or_else(|| json!({"os":"Windows"}))
 }
 
-// Non-activating, click-through black surface on the primary screen.
-// A local escape key and a short watchdog keep the user in control.
-pub struct Shield(mpsc::Sender<()>);
-impl Drop for Shield {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
-}
-impl Shield {
-    pub fn open() -> Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        let (ready, wait) = mpsc::channel();
-        thread::spawn(move || unsafe {
-            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-            let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST
-                    | WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_NOACTIVATE,
-                class.as_ptr(),
-                null(),
-                WS_POPUP | 4,
-                0,
-                0,
-                GetSystemMetrics(SM_CXSCREEN),
-                GetSystemMetrics(SM_CYSCREEN),
-                null_mut(),
-                null_mut(),
-                null_mut(),
-                null(),
-            );
-            if hwnd.is_null() {
-                return;
-            }
-            let hk = RegisterHotKey(
-                hwnd,
-                77,
-                MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                VK_F11 as u32,
-            ) != 0;
-            if hk
-                && SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) != 0
-                && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) != 0
-            {
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                UpdateWindow(hwnd);
-                let _ = ready.send(());
-                let mut msg = MSG::default();
-                'run: while let Err(mpsc::RecvTimeoutError::Timeout) =
-                    rx.recv_timeout(Duration::from_millis(30))
-                {
-                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
-                        if msg.message == WM_HOTKEY || msg.message == WM_QUIT {
-                            break 'run;
-                        }
-                        TranslateMessage(&msg);
-                        DispatchMessageW(&msg);
-                    }
-                    if IsWindow(hwnd) == 0 {
-                        break;
-                    }
-                }
-            }
-            if hk {
-                UnregisterHotKey(hwnd, 77);
-            }
-            DestroyWindow(hwnd);
-        });
-        wait.recv_timeout(Duration::from_secs(2))?;
-        Ok(Self(tx))
-    }
-}
-pub fn action(shield: &mut Option<Shield>, name: &str) -> Result<Value> {
-    match name {
-        "privacyScreen" => {
-            *shield = None;
-            *shield = Some(Shield::open()?);
+pub fn action(shield: &mut Option<Shield>, name: &str, streaming: bool) -> Result<Value> {
+    if matches!(name, "displayOff" | "privacyScreen") {
+        ensure!(streaming, "请先进入电脑控制，再从操作菜单开启防窥");
+        if let Some(current) = shield.as_mut()
+            && current.mode == name
+            && current.running()
+        {
+            return Ok(json!({"accepted":true,"displayMode":name}));
         }
-        "normal" => *shield = None,
+    }
+    if matches!(
+        name,
+        "displayOff" | "privacyScreen" | "normal" | "lock" | "shutdown"
+    ) && let Some(mut old) = shield.take()
+        && old.running()
+    {
+        ensure!(old.restore(), "已请求恢复，显示器未确认。请检查屏幕电源");
+    }
+    match name {
+        "displayOff" | "privacyScreen" => *shield = Some(Shield::open(name == "displayOff")?),
+        "normal" => {}
         "lock" => {
             *shield = None;
             ensure!(

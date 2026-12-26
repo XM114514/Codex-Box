@@ -177,6 +177,37 @@ public final class Link implements X509TrustManager {
             default:return obj.has("login")?"需更新电脑端":"检测中…";
         }
     }
+    private static int displayWatch;
+    public static void watchDisplay(Activity activity,String expected){
+        final int serial=++displayWatch;
+        if("normal".equals(expected))return;
+        final int epoch=connectionEpoch;
+        WeakReference<Activity> holder=new WeakReference<>(activity);
+        ui.postDelayed(new Runnable(){
+            @Override public void run(){
+                Activity a=holder.get();
+                if(serial!=displayWatch||epoch!=connectionEpoch||!online()||a==null||a.isDestroyed()||a.isFinishing())return;
+                rpc("box/display",info->ui.post(()->{
+                    if(serial!=displayWatch||epoch!=connectionEpoch||a.isDestroyed()||info==null)return;
+                    String current=info.optString("displayMode","");
+                    if(expected.equals(current)){ui.postDelayed(this,1800);return;}
+                    if(!"normal".equals(current))return;
+                    try{
+                        Class<?> base=Class.forName("cn.elaina.codexbox.ConsoleActivity");
+                        java.lang.reflect.Field mode=base.getDeclaredField("panelMode");mode.setAccessible(true);
+                        if(!expected.equals(mode.get(a)))return;
+                        mode.set(a,"normal");
+                        java.lang.reflect.Field desk=base.getDeclaredField("desk");desk.setAccessible(true);
+                        Object pane=desk.get(a);
+                        if(pane!=null)pane.getClass().getMethod("syncControls").invoke(pane);
+                        java.lang.reflect.Field overview=base.getDeclaredField("overview");overview.setAccessible(true);
+                        Object update=overview.get(a);
+                        if(update!=null)Class.forName("kotlin.jvm.functions.Function0").getMethod("invoke").invoke(update);
+                    }catch(Exception ignored){}
+                }));
+            }
+        },1200);
+    }
     static void rpc(String method,java.util.function.Consumer<JSONObject> receive){
         Object server=live.get();
         final int generation=connectionEpoch;

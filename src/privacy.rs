@@ -1,0 +1,462 @@
+//! A guard process owns the local cover and the physical monitor handle.
+//! It can still wake the monitor after the tray exits or the sender stalls.
+use anyhow::{Context, Result, bail};
+use std::{
+    io::{Read, Write},
+    os::windows::process::CommandExt,
+    process::{Child, ChildStdin, Command, Stdio},
+    ptr::{null, null_mut},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Devices::Display::*,
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::{LibraryLoader::GetModuleHandleW, Power::*},
+    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+const RENEW: Duration = Duration::from_millis(750);
+const EXPIRY: Duration = Duration::from_secs(6);
+const ON: u32 = 1;
+const SLEEP: u32 = 4;
+const MODE: u8 = 0xd6;
+pub struct Shield {
+    proc: Child,
+    input: Option<ChildStdin>,
+    last: Instant,
+    pub mode: &'static str,
+}
+impl Shield {
+    pub fn open(off: bool) -> Result<Self> {
+        let mut proc = Command::new(std::env::current_exe()?)
+            .arg("--display-guard")
+            .creation_flags(0x08000000)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut input = proc.stdin.take().context("无法创建防窥管道")?;
+        let mut output = proc.stdout.take().context("无法接收防窥状态")?;
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut status = [0];
+            if output.read_exact(&mut status).is_ok() {
+                let _ = tx.send(status[0]);
+            }
+        });
+        input.write_all(if off { b"D" } else { b"M" })?;
+        match rx.recv_timeout(Duration::from_secs(4)) {
+            Ok(b'Y') => {}
+            Ok(b'P') => bail!("显示器未响应电源控制。请检查 DDC/CI 或改用隐私屏保"),
+            Ok(b'N') => bail!("防窥模式仅支持单屏，请先断开其他显示器"),
+            Ok(b'K') => bail!("恢复快捷键 Ctrl + Alt + F11 被占用"),
+            _ => bail!("无法确认防窥状态，已请求恢复显示"),
+        }
+        Ok(Self {
+            proc,
+            input: Some(input),
+            last: Instant::now(),
+            mode: if off { "displayOff" } else { "privacyScreen" },
+        })
+    }
+    pub fn renew(&mut self) -> bool {
+        if self.last.elapsed() < RENEW {
+            return true;
+        }
+        self.last = Instant::now();
+        self.input
+            .as_mut()
+            .is_some_and(|pipe| pipe.write_all(b".").is_ok())
+    }
+    pub fn running(&mut self) -> bool {
+        matches!(self.proc.try_wait(), Ok(None))
+    }
+    pub fn restore(&mut self) -> bool {
+        self.input.take();
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until {
+            match self.proc.try_wait() {
+                Ok(Some(code)) => return code.success(),
+                Err(_) => return false,
+                _ => thread::sleep(Duration::from_millis(25)),
+            }
+        }
+        false
+    }
+}
+impl Drop for Shield {
+    fn drop(&mut self) {
+        // Closing the last writer also works during cancellation or shutdown.
+        self.input.take();
+    }
+}
+
+struct Monitor(HANDLE);
+impl Monitor {
+    fn primary() -> Option<Self> {
+        unsafe {
+            if GetSystemMetrics(SM_CMONITORS) != 1 {
+                return None;
+            }
+            let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+            let mut count = 0;
+            if GetNumberOfPhysicalMonitorsFromHMONITOR(screen, &mut count) == 0 || count != 1 {
+                return None;
+            }
+            let mut physical = PHYSICAL_MONITOR::default();
+            if GetPhysicalMonitorsFromHMONITOR(screen, 1, &mut physical) == 0 {
+                return None;
+            }
+            Some(Self(physical.hPhysicalMonitor))
+        }
+    }
+    fn power(&self) -> Option<u32> {
+        let (mut state, mut maximum) = (0, 0);
+        let ok = unsafe {
+            GetVCPFeatureAndVCPFeatureReply(self.0, MODE, null_mut(), &mut state, &mut maximum)
+        };
+        (ok != 0).then_some(state)
+    }
+    fn set(&self, value: u32) -> bool {
+        unsafe { SetVCPFeature(self.0, MODE, value) != 0 }
+    }
+    fn wake(&self) -> bool {
+        let mut sent = false;
+        for attempt in 0..6 {
+            if attempt > 0 {
+                thread::sleep(Duration::from_millis(450));
+            }
+            sent |= self.set(ON);
+            thread::sleep(Duration::from_millis(160));
+            if self.power() == Some(ON) {
+                return true;
+            }
+        }
+        sent && self.power() == Some(ON)
+    }
+}
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyPhysicalMonitor(self.0);
+        }
+    }
+}
+
+// BGRA is converted by GDI. COLORREF below is 0x00BBGGRR.
+const NAVY: u32 = 0x180e08;
+unsafe fn draw(dc: HDC, mut rect: RECT) {
+    unsafe {
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        let brush = CreateSolidBrush(NAVY);
+        FillRect(dc, &rect, brush);
+        DeleteObject(brush);
+        let edge = (height.min(width) / 11).clamp(52, 176);
+        let gap = edge / 4;
+        let line = edge / 2;
+        let top = (height - edge - gap - line) / 2;
+        let png = include_bytes!("../icons/icon.png");
+        let icon = CreateIconFromResourceEx(
+            png.as_ptr(),
+            png.len() as u32,
+            1,
+            0x30000,
+            edge,
+            edge,
+            LR_DEFAULTCOLOR,
+        );
+        if !icon.is_null() {
+            DrawIconEx(
+                dc,
+                (width - edge) / 2,
+                top,
+                icon,
+                edge,
+                edge,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+            DestroyIcon(icon);
+        }
+        let face: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
+        let font = CreateFontW(
+            -(edge * 36 / 100),
+            0,
+            0,
+            0,
+            FW_SEMIBOLD as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            ANTIALIASED_QUALITY as u32,
+            0,
+            face.as_ptr(),
+        );
+        let old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT as i32);
+        SetTextColor(dc, 0xf9e6db);
+        let label: Vec<u16> = "CodexBox".encode_utf16().collect();
+        rect.top = top + edge + gap;
+        rect.bottom = rect.top + line;
+        DrawTextW(
+            dc,
+            label.as_ptr(),
+            label.len() as i32,
+            &mut rect,
+            DT_CENTER | DT_SINGLELINE | DT_VCENTER,
+        );
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+}
+unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_PAINT => {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect);
+                draw(dc, rect);
+                EndPaint(hwnd, &paint);
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_NCHITTEST => HTTRANSPARENT as isize,
+            WM_DISPLAYCHANGE | WM_CLOSE => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(hwnd, msg, w, l),
+        }
+    }
+}
+struct Cover(HWND);
+impl Cover {
+    unsafe fn create() -> Option<Self> {
+        unsafe {
+            let name: Vec<u16> = "CodexBoxPrivacy\0".encode_utf16().collect();
+            let module = GetModuleHandleW(null());
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window),
+                lpszClassName: name.as_ptr(),
+                hInstance: module,
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                return None;
+            }
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST
+                    | WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE,
+                name.as_ptr(),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+                null_mut(),
+                null_mut(),
+                module,
+                null(),
+            );
+            if hwnd.is_null() {
+                return None;
+            }
+            let cover = Self(hwnd);
+            if SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA) == 0
+                || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) == 0
+            {
+                return None;
+            }
+            let mut affinity = 0;
+            if GetWindowDisplayAffinity(hwnd, &mut affinity) == 0
+                || affinity != WDA_EXCLUDEFROMCAPTURE
+            {
+                return None;
+            }
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            UpdateWindow(hwnd);
+            Some(cover)
+        }
+    }
+}
+impl Drop for Cover {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.0);
+        }
+    }
+}
+
+fn report(byte: u8) -> bool {
+    let mut out = std::io::stdout().lock();
+    out.write_all(&[byte]).and_then(|_| out.flush()).is_ok()
+}
+fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
+    let mut msg = MSG::default();
+    let mut last = Instant::now();
+    loop {
+        unsafe {
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_HOTKEY || msg.message == WM_QUIT {
+                    return;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if IsWindow(cover.0) == 0 {
+                return;
+            }
+        }
+        if last.elapsed() >= EXPIRY {
+            return;
+        }
+        match rx.recv_timeout(Duration::from_millis(40)) {
+            Ok(b'.') => last = Instant::now(),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            _ => return,
+        }
+    }
+}
+pub fn guard() -> bool {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        let mut b = [0];
+        while input.read_exact(&mut b).is_ok() {
+            if tx.send(b[0]).is_err() {
+                break;
+            }
+        }
+    });
+    let off = match rx.recv_timeout(Duration::from_secs(3)) {
+        Ok(b'D') => true,
+        Ok(b'M') => false,
+        _ => return false,
+    };
+    unsafe {
+        windows_sys::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        );
+        if GetSystemMetrics(SM_CMONITORS) != 1 {
+            report(b'N');
+            return false;
+        }
+        if RegisterHotKey(
+            null_mut(),
+            77,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+            VK_F11 as u32,
+        ) == 0
+        {
+            report(b'K');
+            return false;
+        }
+        if SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) == 0 {
+            return false;
+        }
+    }
+    let monitor = if off {
+        let Some(panel) = Monitor::primary().filter(|m| m.power() == Some(ON)) else {
+            report(b'P');
+            return false;
+        };
+        Some(panel)
+    } else {
+        None
+    };
+    let Some(cover) = (unsafe { Cover::create() }) else {
+        report(b'E');
+        return false;
+    };
+    if let Some(panel) = &monitor
+        && !panel.set(SLEEP)
+    {
+        panel.wake();
+        report(b'P');
+        return false;
+    }
+    if report(b'Y') {
+        listen(&rx, &cover);
+    }
+    let restored = monitor.as_ref().is_none_or(Monitor::wake);
+    drop(cover);
+    unsafe {
+        UnregisterHotKey(null_mut(), 77);
+        SetThreadExecutionState(ES_CONTINUOUS);
+    }
+    restored
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn display_requires_stream() {
+        let mut guard = None;
+        for name in ["displayOff", "privacyScreen", "unsupported"] {
+            assert!(crate::host::action(&mut guard, name, false).is_err());
+            assert!(guard.is_none());
+        }
+        assert_eq!(
+            crate::host::action(&mut guard, "normal", false).unwrap()["displayMode"],
+            "normal"
+        );
+    }
+    #[test]
+    #[ignore = "Renders to a memory bitmap only"]
+    fn preview_cover() {
+        unsafe {
+            let (w, h) = (1280, 720);
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            };
+            let mem = CreateCompatibleDC(null_mut());
+            let mut data = null_mut();
+            let bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &mut data, null_mut(), 0);
+            assert!(!bitmap.is_null() && !data.is_null());
+            let old = SelectObject(mem, bitmap);
+            draw(
+                mem,
+                RECT {
+                    left: 0,
+                    top: 0,
+                    right: w,
+                    bottom: h,
+                },
+            );
+            GdiFlush();
+            let pixels = std::slice::from_raw_parts(data.cast::<u8>(), (w * h * 4) as usize);
+            assert_eq!(&pixels[..3], &[24, 14, 8]);
+            let filename = std::path::Path::new("output/privacy-preview.jpg");
+            std::fs::create_dir_all(filename.parent().unwrap()).unwrap();
+            jpeg_encoder::Encoder::new_file(filename, 96)
+                .unwrap()
+                .encode(pixels, w as u16, h as u16, jpeg_encoder::ColorType::Bgra)
+                .unwrap();
+            SelectObject(mem, old);
+            DeleteObject(bitmap);
+            DeleteDC(mem);
+        }
+    }
+}
