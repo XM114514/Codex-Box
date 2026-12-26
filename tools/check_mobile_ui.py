@@ -20,11 +20,11 @@ def lookup(label, *, tap=False):
         # Only acknowledge that specific system dialog. Never hide app crashes.
         labels={n.get('text','') for n in root.iter('node')}
         if any(t.startswith('Pixel Launcher') and 'responding' in t for t in labels):
-            wait=next((n for n in root.iter('node') if n.get('text')=='Wait' and n.get('package')=='android'),None)
-            if wait is not None:
-                x,y,x2,y2=map(int,re.findall(r'\d+',wait.get('bounds')))
+            close_launcher=next((n for n in root.iter('node') if n.get('text')=='Close app' and n.get('package')=='android'),None)
+            if close_launcher is not None:
+                x,y,x2,y2=map(int,re.findall(r'\d+',close_launcher.get('bounds')))
                 shell('input','tap',(x+x2)//2,(y+y2)//2)
-                print('Wait for Pixel Launcher',flush=True)
+                print('Closed hung Pixel Launcher on disposable emulator',flush=True)
                 time.sleep(2)
                 if label=='添加 Codex 账号':
                     shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity')
