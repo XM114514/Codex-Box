@@ -36,37 +36,51 @@ public final class Options {
         parent.addView(b,new LinearLayout.LayoutParams(row?0:-1,-2,row?1:0));
     }
     public static void remote(LinearLayout parent,Activity a){
-        TextView summary=new TextView(a);
-        summary.setTextSize(14);
-        summary.setLineSpacing(0,1.22f);
-        int pad=(int)(14*a.getResources().getDisplayMetrics().density);
-        summary.setPadding(pad,pad/2,pad,pad/2);
-        summary.setTextIsSelectable(true);
-        Link.status(summary);
-        parent.addView(summary,new LinearLayout.LayoutParams(-1,-2));
-        tools(a,parent);
+        DeviceCard.render(parent,a);
     }
-    public static void tools(Activity a,LinearLayout parent){
-        LinearLayout row=new LinearLayout(a);
-        button(row,"画面设置",v->video(a));
-        button(row,"设备信息",v->new AlertDialog.Builder(a).setTitle("电脑信息 · 最近连接").setMessage(machine).setPositiveButton("完成",null).show());
-        button(row,"版本更新",v->Updater.settings(a));
-        parent.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    public static void about(Activity a,LinearLayout parent){
+        button(parent,"版本更新",v->Updater.settings(a));
     }
-    private static int index(int[] choices,int current){for(int i=0;i<choices.length;i++)if(choices[i]==current)return i;return 0;}
-    private static void video(Activity a){
+    public static void controls(View layout,Object pane,String mode){
+        if(!(layout instanceof LinearLayout)||!"tools".equals(mode))return;
+        LinearLayout panel=(LinearLayout)layout;
+        Context context=layout.getContext();
+        while(context instanceof ContextWrapper&&!(context instanceof Activity))context=((ContextWrapper)context).getBaseContext();
+        if(!(context instanceof Activity))return;
+        Activity a=(Activity)context;
+        button(panel,"画面设置",v->video(a,pane));
+        View option=panel.getChildAt(panel.getChildCount()-1);
+        panel.removeView(option);panel.addView(option,0);
+    }
+    private static void video(Activity a,Object pane){
         LinearLayout panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);
-        int pad=(int)(20*a.getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
-        Spinner q=new Spinner(a),f=new Spinner(a);
-        q.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,QUALITY));
-        f.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_dropdown_item,new String[]{"30 FPS","60 FPS","90 FPS","120 FPS"}));
-        q.setSelection(index(WIDTH,width));f.setSelection(index(FPS,fps));
-        panel.addView(q);panel.addView(f);
-        new AlertDialog.Builder(a).setTitle("画面设置").setMessage("下次打开电脑控制时生效。分辨率与帧率是上限，实际表现取决于屏幕、网络和设备性能。")
-            .setView(panel).setNegativeButton("取消",null).setPositiveButton("保存",(d,i)->{
-                width=WIDTH[q.getSelectedItemPosition()];fps=FPS[f.getSelectedItemPosition()];
+        int[] selected={width,fps};
+        picker(a,panel,"分辨率",QUALITY,WIDTH,selected,0);
+        picker(a,panel,"帧率上限",new String[]{"30","60","90","120"},FPS,selected,1);
+        new Sheet.Builder(a).setTitle("画面设置").setView(panel)
+            .setNegativeButton("取消",null).setPositiveButton("应用",(d,i)->{
+                width=selected[0];fps=selected[1];
                 a.getSharedPreferences("stream",0).edit().putInt("width",width).putInt("fps",fps).apply();
+                Link.refreshVideo(pane);
             }).show();
+    }
+    private static void picker(Activity a,LinearLayout panel,String title,String[] labels,int[] values,int[] selected,int slot){
+        Sheet.add(a,panel,Sheet.text(a,title,14,Sheet.color(a,"Second",Color.GRAY),false),8);
+        LinearLayout row=new LinearLayout(a);Sheet.add(a,panel,row,8);
+        for(int i=0;i<labels.length;i++){
+            TextView item=Sheet.pill(a,labels[i].split(" ")[0],Color.TRANSPARENT,Sheet.BLUE);
+            item.setTextSize(13);item.setPadding(0,0,0,0);
+            final int value=values[i];
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.rightMargin=Sheet.dp(a,3);row.addView(item,lp);
+            item.setOnClickListener(v->{selected[slot]=value;
+                for(int j=0;j<row.getChildCount();j++){
+                    TextView t=(TextView)row.getChildAt(j);boolean on=t==item;
+                    t.setBackground(Sheet.round(a,on?Sheet.BLUE:0x15888888,14));
+                    t.setTextColor(on?Color.WHITE:Sheet.color(a,"Text",Color.GRAY));t.setSelected(on);
+                }
+            });
+        }
+        for(int i=0;i<values.length;i++)if(values[i]==selected[slot])row.getChildAt(i).performClick();
     }
     public static int width(){return width;}
     public static int fps(){return fps;}

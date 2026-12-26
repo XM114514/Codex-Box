@@ -1,7 +1,7 @@
 package box.mobile;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.os.Handler;
@@ -36,26 +36,33 @@ public final class Link implements X509TrustManager {
     private static String computer="",running="未检测";
     private static long lastPoll;
     private static boolean waiting;
+    private static boolean bound,paused,canRemove;
+    static boolean bound(){return bound;}
+    static boolean paused(){return paused;}
+    static boolean online(){return flag("getReady");}
+    static boolean flag(String method){
+        try{Object server=live.get();return server!=null&&(Boolean)server.getClass().getMethod(method).invoke(server);}
+        catch(Exception ignored){return false;}
+    }
+    static String label(Activity a){
+        return online()?computer:a.getSharedPreferences("appearance",0).getString("lastComputer","已绑定的电脑");
+    }
+    static String url(Activity a){
+        return online()?endpoint:a.getSharedPreferences("appearance",0).getString("host","待连接");
+    }
     static void status(TextView view){
         view.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener(){
             final Runnable tick=new Runnable(){
                 public void run(){
                     if(!view.isAttachedToWindow())return;
-                    Object server=live.get();
                     if(view.isShown()&&view.getWindowVisibility()==0){
-                        boolean online=false;
-                        try{online=server!=null&&(Boolean)server.getClass().getMethod("getReady").invoke(server);}
-                        catch(Exception ignored){}
+                        boolean ready=online();
                         long now=android.os.SystemClock.elapsedRealtime();
-                        if(online&&!waiting&&(now-lastPoll>=5000||lastPoll==0)){
-                            lastPoll=now;poll(server);
+                        if(ready&&!waiting&&(now-lastPoll>=5000||lastPoll==0)){
+                            lastPoll=now;waiting=true;
+                            rpc("box/status",info->{waiting=false;running=state(info);});
                         }
-                        SharedPreferences prefs=view.getContext().getSharedPreferences("appearance",0);
-                        String url=online?endpoint:prefs.getString("host","");
-                        String name=online?computer:prefs.getString("lastComputer","");
-                        String label=(online?"设备名称　":"最近设备　")+(name.isEmpty()?"尚未获取":name)
-                            +"\n连接地址　"+(url.isEmpty()?"尚未配对":url)
-                            +"\nCodex　"+(online?running:"未连接电脑");
+                        String label=ready?running:"未连接电脑";
                         if(!label.contentEquals(view.getText()))view.setText(label);
                     }
                     view.postDelayed(this,1000);
@@ -65,36 +72,93 @@ public final class Link implements X509TrustManager {
             public void onViewDetachedFromWindow(android.view.View v){view.removeCallbacks(tick);}
         });
     }
+    static void pause(Activity a){
+        paused=true;connectionEpoch++;
+        a.getSharedPreferences("appearance",0).edit().putBoolean("pauseBox",true).commit();
+        try{Object server=live.get();server.getClass().getMethod("disconnect").invoke(server);}
+        catch(Exception ignored){Toast(a,"暂停失败，请重启应用");}
+    }
+    static void resume(Activity a){
+        Object server=live.get();if(server==null)return;
+        paused=false;
+        a.getSharedPreferences("appearance",0).edit().remove("pauseBox").commit();
+        start(a,server);
+        try{server.getClass().getMethod("resume").invoke(server);}catch(Exception ignored){}
+    }
+    static void refreshVideo(Object pane){
+        Object server=live.get();if(server==null||!online())return;
+        try{
+            pane.getClass().getMethod("suspendVideo").invoke(pane);
+            ui.postDelayed(()->{
+                try{if(online()&&live.get()==server)pane.getClass().getMethod("resume",server.getClass()).invoke(pane,server);}
+                catch(Exception ignored){}
+            },300);
+        }catch(Exception ignored){}
+    }
+    static void Toast(Activity a,String text){android.widget.Toast.makeText(a,text,1).show();}
+    static void unpair(Activity a){
+        boolean both=online()&&canRemove;
+        new Sheet.Builder(a).danger().setTitle("解除与这台电脑的配对？")
+            .setMessage(label(a)+"\n\n"+(both?"将断开连接并撤销电脑端授权。":"仅移除手机记录。请在电脑的设置中解除配对，以便再次添加。")+"下次使用需要重新扫码。")
+            .setNegativeButton("取消",null).setPositiveButton("解除配对",(d,w)->{
+                if(!both){clearPair(a);return;}
+                if(!online()){Toast(a,"连接已断开，请重新确认");return;}
+                rpc("box/unpair",info->{
+                    if(info!=null&&info.optBoolean("removed"))clearPair(a);
+                    else Toast(a,"未收到电脑确认，请检查两端状态");
+                });
+            }).show();
+    }
+    private static void clearPair(Activity a){
+        if(!Vault.save(a,"pair","")){Toast(a,"无法删除配对记录");return;}
+        connectionEpoch++;bound=false;paused=false;resume="";pinnedKey="";verifiedKey="";trusted="";endpoint="";target="";
+        desktopTicket="";computer="";Options.machine="请先连接电脑";
+        SharedPreferences prefs=a.getSharedPreferences("appearance",0);
+        SharedPreferences.Editor edit=prefs.edit().remove("host").remove("lastComputer").remove("pauseBox").remove("lastHardware");
+        if(!prefs.getBoolean("customWake",false)&&prefs.getString("autoWake","").equals(prefs.getString("wakeMac","-")))
+            edit.remove("wakeIp").remove("wakeMac");
+        edit.remove("customWake").remove("autoWake").commit();
+        try{
+            java.lang.reflect.Method forget=Class.forName("cn.elaina.codexbox.ConsoleActivity").getDeclaredMethod("forget");
+            forget.setAccessible(true);forget.invoke(a);
+        }catch(Exception ex){Toast(a,"配对已移除，请重新打开应用");}
+    }
     static String state(JSONObject obj){
         return obj==null||obj.isNull("codexRunning")?"状态未知":obj.optBoolean("codexRunning")?"已启动":"未启动";
     }
-    static void poll(Object server){
+    static void rpc(String method,java.util.function.Consumer<JSONObject> receive){
+        Object server=live.get();
         final int generation=connectionEpoch;
-        waiting=true;
         try{
             Class<?> callback=Class.forName("kotlin.jvm.functions.Function2");
             Object unit=Class.forName("kotlin.Unit").getField("INSTANCE").get(null);
             Object proxy=java.lang.reflect.Proxy.newProxyInstance(callback.getClassLoader(),new Class<?>[]{callback},(p,m,args)->{
                 if(m.getName().equals("invoke")&&generation==connectionEpoch){
-                    waiting=false;running=state(args[0] instanceof JSONObject?(JSONObject)args[0]:null);
+                    receive.accept(args[0] instanceof JSONObject?(JSONObject)args[0]:null);
                 }
                 if(m.getName().equals("equals"))return p==args[0];
                 if(m.getName().equals("hashCode"))return System.identityHashCode(p);
                 if(m.getName().equals("toString"))return "Status";
                 return unit;
             });
-            server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,"box/status",new JSONObject(),proxy);
-        }catch(Exception e){waiting=false;running="状态未知";}
+            server.getClass().getMethod("rpc",String.class,JSONObject.class,callback).invoke(server,method,new JSONObject(),proxy);
+        }catch(Exception e){receive.accept(null);}
     }
     public static void start(Activity a,Object server) {
         screen=new WeakReference<>(a);
         live=new WeakReference<>(server);Options.load(a);Updater.boot(a);
         try{
             if((Boolean)server.getClass().getMethod("getConfigured").invoke(server))return;
-            String saved=Vault.read(a,"pair");if(saved.isEmpty())return;
+            String saved=Vault.read(a,"pair");if(saved.isEmpty()){bound=false;return;}
             JSONObject pair=new JSONObject(saved);
             String url=pair.getString("url"),token=pair.getString("token"),key=pair.getString("key");
             if(!token.matches("[a-f0-9]{64}")||key.length()<32||!PairCode.local(URI.create(url).getHost()))return;
+            bound=true;
+            SharedPreferences prefs=a.getSharedPreferences("appearance",0);
+            prefs.edit().putString("host",url).apply();
+            paused=prefs.getBoolean("pauseBox",false);
+            // Restoring a paused binding may follow the first render. Refresh without opening a socket.
+            if(paused){server.getClass().getMethod("disconnect").invoke(server);return;}
             final int id=++connectionEpoch;
             reconnect(server,url,token,key);
             ui.postDelayed(()->{
@@ -124,7 +188,7 @@ public final class Link implements X509TrustManager {
     private static WeakReference<EditText> codeField=new WeakReference<>(null);
     private static WeakReference<android.view.View> submit=new WeakReference<>(null);
     private static int epoch;
-    private static String offered = "";
+
     private static final int PORT = 48521;
 
     public static void secure(Object builder) {
@@ -141,7 +205,7 @@ public final class Link implements X509TrustManager {
     public static void before(String url, String code) {
         URI uri=URI.create(url);
         String ip=uri.getHost();
-        if(!PairCode.local(ip) || !"wss".equals(uri.getScheme()) ||
+        if(bound||!PairCode.local(ip) || !"wss".equals(uri.getScheme()) ||
            (uri.getPort()!=PORT && uri.getPort()!=PORT+1) || !code.matches("[0-9]{8}") ||
            (!uri.getPath().isEmpty() && !"/".equals(uri.getPath()))) throw new IllegalArgumentException();
         connectionEpoch++;endpoint=url;resume="";pinnedKey="";verifiedKey="";
@@ -196,7 +260,7 @@ public final class Link implements X509TrustManager {
             if (activity == null || activity.isFinishing() || activity.isDestroyed() || !target.equals(ip)) {
                 done.countDown(); return;
             }
-            AlertDialog dialog = new AlertDialog.Builder(activity)
+            Sheet dialog = new Sheet.Builder(activity)
                 .setTitle("核对电脑证书")
                 .setMessage(ip + "\n\n" + code + "\n\n请逐组对照电脑上的证书指纹。全部一致后才会发送口令。")
                 .setNegativeButton("取消",null)
@@ -256,7 +320,7 @@ public final class Link implements X509TrustManager {
                         find.setText("已找到 · 重搜");
                     } else {
                         find.setText("重新搜索");
-                        new AlertDialog.Builder(a).setTitle("选择电脑")
+                        new Sheet.Builder(a).setTitle("选择电脑")
                             .setItems(ips.toArray(new String[0]),(d,i) -> host.setText("wss://"+ips.get(i)))
                             .show();
                     }
@@ -274,6 +338,15 @@ public final class Link implements X509TrustManager {
         submit=new WeakReference<>(panel.getChildAt(panel.getChildCount()-1));
     }
     public static void scanResult(Activity a,int request,int result,android.content.Intent data){
+        if(request==8493&&result==Activity.RESULT_OK&&data!=null){
+            String[] w=Wake.parse(data.getStringExtra("box"));
+            if(w!=null){
+                a.getSharedPreferences("appearance",0).edit().putString("wakeIp",w[1]).putString("wakeMac",w[2]).putBoolean("customWake",true).apply();
+                Toast(a,"已保存远程开机配置");
+                try{java.lang.reflect.Method m=a.getClass().getDeclaredMethod("render");m.setAccessible(true);m.invoke(a);}catch(Exception ignored){}
+            }else Toast(a,"请扫描电脑设置中的开机二维码");
+            return;
+        }
         if(request!=8492 || result!=Activity.RESULT_OK || data==null || screen.get()!=a) return;
         PairCode pair=PairCode.parse(data.getStringExtra("box"));
         EditText host=addressField.get(), code=codeField.get();
@@ -336,12 +409,14 @@ public final class Link implements X509TrustManager {
         connectionEpoch++;
         desktopTicket=info.optString("desktopTicket","");
         Options.device(info);
+        canRemove=info.optBoolean("canUnpair",false);
+        paused=false;
         waiting=false;running=state(info);lastPoll=0;
         computer=info.optString("name","").trim();
         if(computer.isEmpty())computer=info.optString("ipv4",target);
         Activity owner=screen.get();
         if(owner!=null&&!endpoint.isEmpty()&&!trusted.isEmpty()){
-            owner.getSharedPreferences("appearance",0).edit().putString("host",endpoint).putString("lastComputer",computer).apply();
+            owner.getSharedPreferences("appearance",0).edit().putString("host",endpoint).putString("lastComputer",computer).putString("lastHardware",Options.machine).remove("pauseBox").apply();
             try{
                 java.lang.reflect.Field field=Class.forName("cn.elaina.codexbox.ConsoleActivity").getDeclaredField("machine");
                 field.setAccessible(true);field.set(owner,computer);
@@ -354,23 +429,19 @@ public final class Link implements X509TrustManager {
             Activity app=screen.get();
             if(app!=null)try{
                 String data=new JSONObject().put("url",endpoint).put("token",resume).put("key",pinnedKey).toString();
-                if(!Vault.save(app,"pair",data))android.widget.Toast.makeText(app,"无法保存配对，请检查系统密钥库",1).show();
+                bound=Vault.save(app,"pair",data);
+                  if(!bound)android.widget.Toast.makeText(app,"无法保存配对，请检查系统密钥库",1).show();
             }catch(Exception ignored){}
         }
         String ip = info.optString("ipv4","");
         String mac = info.optString("mac","");
         if (!ip.equals(target) || trusted.isEmpty() || !mac.matches("([0-9A-F]{2}:){5}[0-9A-F]{2}")) return;
-        ui.post(() -> {
-            Activity a = screen.get();
-            if (a==null || a.isFinishing() || a.isDestroyed() || !target.equals(ip) || offered.equals(ip+mac)) return;
-            SharedPreferences p = a.getSharedPreferences("appearance",0);
-            if (ip.equals(p.getString("wakeIp","")) && mac.equals(p.getString("wakeMac",""))) return;
-            offered = ip+mac;
-            new AlertDialog.Builder(a).setTitle("已连接 · 保存唤醒地址？")
-                .setMessage("IPv4    "+ip+"\nMAC    "+mac+"\n\n只更新唤醒配置的 IP 与 MAC，名称由你填写。\n\n如需控制电脑，请先在电脑面板信任这部手机。")
-                .setNegativeButton("暂不",null)
-                .setPositiveButton("保存",(d,w) -> p.edit().putString("wakeIp",ip).putString("wakeMac",mac).apply())
-                .show();
-        });
+        if(owner!=null&&bound&&Wake.valid(ip,mac)){
+            SharedPreferences prefs=owner.getSharedPreferences("appearance",0);
+            String previous=prefs.getString("autoWake","");
+            String saved=prefs.getString("wakeMac","");
+            if(!prefs.getBoolean("customWake",false)&&(previous.isEmpty()||previous.equals(saved)))
+                prefs.edit().putString("wakeIp",ip).putString("wakeMac",mac).putString("autoWake",mac).apply();
+        }
     }
 }

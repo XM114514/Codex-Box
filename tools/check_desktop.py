@@ -177,8 +177,9 @@ def test(pw,proc):
             print("light "+action+" OK",flush=True)
             page=reopen()
             page.get_by_text('手机已连接',exact=True).wait_for()
+        page.get_by_text('设备设置',exact=True).click()
         page.get_by_text('解除配对',exact=True).click()
-        page.get_by_text('确认断开',exact=True).click()
+        page.get_by_text('确认解除配对',exact=True).click()
         page.get_by_text('等待手机连接',exact=True).wait_for()
         assert pin()!=anchor and len(secret())==8
     page.get_by_text('暂停服务',exact=True).click()

@@ -29,6 +29,12 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
         action.as_str(),
         "toggle"
             | "renew"
+            | "unpair"
+            | "auto-on"
+            | "auto-off"
+            | "sleep-on"
+            | "sleep-off"
+            | "wake-check"
             | "light-on"
             | "light-off"
             | "desktop-off"

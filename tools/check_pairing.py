@@ -24,7 +24,7 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.8.1'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.9.0'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
@@ -99,8 +99,9 @@ def check(pw):
             denied(url,ctx,token,info['desktopTicket'])
             c.send('{"id":2,"method":"box/control","params":{"action":"normal"}}')
             assert json.loads(c.recv(4))['error']['code']==-32003
+            page.get_by_text('设备设置',exact=True).click()
             page.get_by_text('解除配对',exact=True).click()
-            page.get_by_text('确认断开',exact=True).click()
+            page.get_by_text('确认解除配对',exact=True).click()
             page.get_by_text('等待手机连接',exact=True).wait_for()
             assert not (profile/'CodexBox/pair-v1.dat').exists()
             print('revocation and forget OK',flush=True)

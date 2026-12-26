@@ -65,6 +65,7 @@ pub struct Status {
     pub error: String,
 }
 struct Session {
+    forgotten: bool,
     record: Option<crate::pairing::Pair>,
     shield: Option<crate::host::Shield>,
     storage: Option<std::path::PathBuf>,
@@ -87,6 +88,7 @@ impl Session {
     fn new() -> Self {
         Self {
             start: Instant::now(),
+            forgotten: false,
             record: None,
             shield: None,
             storage: None,
@@ -129,6 +131,9 @@ impl Session {
             && bool::from(self.ticket.as_bytes().ct_eq(ticket))
     }
     fn validate(&mut self, addr: Ipv4Addr, header: &[u8]) -> u16 {
+        if self.forgotten {
+            return 403;
+        }
         if self.record.is_some() {
             return if bool::from(header.ct_eq(format!("Bearer {}", self.secret).as_bytes())) {
                 101
@@ -320,6 +325,9 @@ impl Service {
                 s.note = "授权记录写入失败，请解除配对".into()
             }
         }
+    }
+    pub fn forgotten(&self) -> bool {
+        self.session.lock().unwrap().forgotten
     }
     pub fn snapshot(&self) -> Status {
         let s = self.session.lock().unwrap();
@@ -586,6 +594,7 @@ async fn serve(
                 Some(Message::Text(data)) => {
                     if let Some(mut ans) = protocol::dispatch(&mut phase, &data, &net, &display) {
                         if let Some(info) = ans.pointer_mut("/result/codexBox") {
+                            info["canUnpair"] = true.into();
                             info["desktopTicket"] = ticket.clone().into();
                             let req: serde_json::Value = serde_json::from_str(&data)?;
                             if req
@@ -680,7 +689,16 @@ async fn serve(
                     Some(Message::Close(_))=>{let _=timeout(HELLO,ws.flush()).await;break}
                     Some(Message::Text(data))=>{
                         let request=serde_json::from_str::<serde_json::Value>(&data).unwrap_or_default();
-                        let value=if request["method"]=="box/control" && !request["id"].is_null(){
+                        let value=if request["method"]=="box/unpair" && !request["id"].is_null(){
+                            let mut s=state.lock().unwrap();
+                            if s.current==id && s.record.is_some() && s.storage.as_ref().is_some_and(|p|std::fs::remove_file(p).is_ok()){
+                                s.revoke_desktop();
+                                s.record=None;
+                                s.secret.clear();
+                                s.forgotten=true;
+                                serde_json::json!({"id":request["id"],"result":{"removed":true}})
+                            }else{serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":"解除失败"}})}
+                        }else if request["method"]=="box/control" && !request["id"].is_null(){
                             let mut s=state.lock().unwrap();
                             let name=request["params"]["action"].as_str().unwrap_or_default();
                             let result=if s.allowed && s.current==id && s.record.is_some(){

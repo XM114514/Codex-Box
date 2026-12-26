@@ -32,13 +32,13 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         LinearLayout page=new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(Color.rgb(12,20,34));
-        TextView title=label("扫描电脑上的配对二维码",20);
+        TextView title=label(getIntent().getBooleanExtra("wake",false)?"扫描远程开机二维码":"扫描电脑上的配对二维码",20);
         page.addView(title);
         FrameLayout frame=new FrameLayout(this);
         preview=new SurfaceView(this);
         frame.addView(preview,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         page.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
-        hint=label("对准自己的电脑，识别后将自动配对",15);
+        hint=label(getIntent().getBooleanExtra("wake",false)?"对准电脑设置中的开机码，仅保存唤醒地址":"对准自己的电脑，识别后将自动配对",15);
         page.addView(hint);
         TextView back=label("返回手动连接",16);
         back.setTextColor(Color.rgb(130,186,255));
@@ -118,7 +118,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                 final String value=raw;
                 runOnUiThread(()->{
                     if(camera!=src || done || !resumed)return;
-                    if(PairCode.parse(value)!=null){
+                    if(getIntent().getBooleanExtra("wake",false)?Wake.parse(value)!=null:PairCode.parse(value)!=null){
                         done=true;
                         setResult(RESULT_OK,new Intent().putExtra("box",value));
                         finish();

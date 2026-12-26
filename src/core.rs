@@ -46,6 +46,8 @@ fn preference() -> Option<PathBuf> {
 }
 async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<String>) {
     crate::host::warmup();
+    crate::settings::startup("read");
+    let mut power = crate::settings::Power::load();
     crate::update::auto_check();
     let mut list = adapters();
     let mut selected = list.first().cloned();
@@ -60,6 +62,9 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
     let mut enabled = true;
     let mut ticks = 0;
     loop {
+        if service.as_ref().is_some_and(Service::forgotten) {
+            restart = true;
+        }
         if restart {
             if let Some(old) = service.take() {
                 old.shutdown().await
@@ -84,7 +89,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
             link.error = "未找到局域网网卡，请接入以太网或 Wi-Fi 后刷新".into()
         }
         writer.send_replace(
-            json!({"adapters":list,"selected":selected,"link":link,"light":light,"update":crate::update::snapshot()}).to_string(),
+            json!({"settings":power.snapshot(),"adapters":list,"selected":selected,"link":link,"light":light,"update":crate::update::snapshot()}).to_string(),
         );
         let action = tokio::select! {
             r=rx.recv()=>match r{Some(a)=>a,None=>break},
@@ -97,7 +102,21 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 enabled = service.is_none();
                 restart = true
             }
-            "renew" if service.is_some() => {
+            "auto-on" | "auto-off" => crate::settings::startup(&action),
+            "sleep-on" | "sleep-off" => power.set(action == "sleep-on"),
+            "wake-check" => {
+                if let Some(n) = &selected {
+                    crate::settings::wake(n.ip)
+                }
+            }
+            "renew"
+                if service
+                    .as_ref()
+                    .is_some_and(|s| s.snapshot().bound.is_none()) =>
+            {
+                restart = true
+            }
+            "unpair" if service.is_some() => {
                 if let Some(old) = service.take() {
                     old.shutdown().await
                 }

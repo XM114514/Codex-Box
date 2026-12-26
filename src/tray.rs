@@ -138,11 +138,11 @@ pub fn run() -> Result<()> {
     }
     let bus = crate::core::start();
     let menu = Menu::new();
-    let info = MenuItem::new("Codex Box  ·  0.3.1", false, None);
+    let info = MenuItem::new("Codex Box  ·  0.4.0", false, None);
     let revoke = MenuItem::new("停止共享并撤销控制", false, None);
     let open = MenuItem::new("打开管理面板", true, None);
     let toggle = MenuItem::new("暂停连接", true, None);
-    let renew = MenuItem::new("断开并刷新口令", true, None);
+    let renew = MenuItem::new("刷新配对口令", true, None);
     let light = CheckMenuItem::new("轻量模式", true, true, None);
     let quit = MenuItem::new("退出 Codex Box", true, None);
     menu.append_items(&[
@@ -193,7 +193,9 @@ pub fn run() -> Result<()> {
     let mut child = None;
     let mut shown = String::new();
     let tick = unsafe { SetTimer(null_mut(), 0, 800, None) };
-    post(WAKE);
+    if !std::env::args().any(|v| v == "--tray") {
+        post(WAKE);
+    }
     loop {
         let got = unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) };
         if got <= 0 {
@@ -218,7 +220,7 @@ pub fn run() -> Result<()> {
                     "等待连接"
                 };
                 let check = s["light"] == true;
-                let key = format!("{state}{check}");
+                let key = format!("{state}{check}{}", s["link"]["bound"]);
                 if shown != key {
                     info.set_text(format!("Codex Box  ·  {state}"));
                     let _ = tray.set_icon(Some(if s["link"]["streaming"] == true {
@@ -234,7 +236,7 @@ pub fn run() -> Result<()> {
                         "开启连接"
                     });
                     light.set_checked(check);
-                    renew.set_enabled(running);
+                    renew.set_enabled(running && s["link"]["bound"].is_null());
                     shown = key;
                 }
             }

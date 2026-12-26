@@ -1,7 +1,7 @@
 package box.mobile;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+
 import android.widget.Toast;
 import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -50,7 +50,7 @@ final class Redeem {
                     a.runOnUiThread(()->{
                         if(!alive(a)||a.isChangingConfigurations()){busy.set(false);return;}
                         AtomicBoolean submitted=new AtomicBoolean();
-                        new AlertDialog.Builder(a).setOnDismissListener(d->{if(!submitted.get())busy.set(false);}).setTitle("确认使用一次重置？")
+                        new Sheet.Builder(a).setOnDismissListener(d->{if(!submitted.get())busy.set(false);}).setTitle("确认使用一次重置？")
                             .setMessage(identity+"\n\n优先使用最早到期的一次。成功后将扣除一次重置机会，无法撤回。")
                             .setNegativeButton("取消",(dialog,i)->busy.set(false))
                             .setOnCancelListener(d->busy.set(false))

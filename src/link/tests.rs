@@ -232,8 +232,12 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         let mut c=connect(&server,token).await?;
         let ticket=init(&mut c).await?;
         assert!(request(&server,token,Some(&ticket)).await.is_err());
+        assert!(file.exists());
+        c.send(Message::text(r#"{"method":"box/unpair","id":7}"#)).await?;
+        assert!(c.next().await.unwrap()?.to_text()?.contains("removed"));
+        assert!(server.forgotten() && !file.exists());
+        assert!(connect(&server,token).await.is_err());
         server.shutdown().await;
-        std::fs::remove_file(file)?;
         Ok::<(),anyhow::Error>(())
     }).await.unwrap().unwrap();
 }

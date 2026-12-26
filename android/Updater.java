@@ -25,7 +25,7 @@ public final class Updater {
     }
     static void settings(Activity a){
         boolean linked=!Vault.read(a,"github").isEmpty();
-        new AlertDialog.Builder(a).setTitle("Codex Box 1.8.1")
+        new Sheet.Builder(a).setTitle("Codex Box 1.9.0")
           .setMessage(linked?status+"。已启用启动检查。安装前将验证文件摘要、包名与签名。":"私库更新需提供仅限 XM114514/Codex-Box 的细粒度令牌，Contents 只读。令牌由 Android Keystore 保护。")
           .setPositiveButton(linked?"检查更新":"配置令牌",(d,i)->{if(linked)check(a,true);else configure(a);})
           .setNegativeButton("关闭",null)
@@ -37,7 +37,7 @@ public final class Updater {
     private static void configure(Activity a){
         EditText field=new EditText(a);field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         field.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);field.setHint("github_pat_…");
-        AlertDialog d=new AlertDialog.Builder(a).setTitle("只读令牌").setView(field).setNegativeButton("取消",null)
+        Sheet d=new Sheet.Builder(a).setTitle("只读令牌").setView(field).setNegativeButton("取消",null)
           .setPositiveButton("保存并检测",(x,i)->{
               String key=field.getText().toString().trim();field.getText().clear();
               if(!key.matches("github_pat_[A-Za-z0-9_]{30,240}")||!Vault.save(a,"github",key)){toast(a,"请检查细粒度令牌或系统密钥库");return;}
@@ -92,7 +92,7 @@ public final class Updater {
                     status="发现新版本 "+next;
                     a.runOnUiThread(()->{
                         if(a.isFinishing()||a.isDestroyed())return;
-                        new AlertDialog.Builder(a).setTitle("发现新版本 "+next)
+                        new Sheet.Builder(a).setTitle("发现新版本 "+next)
                         .setMessage("当前版本 "+current+"。下载校验后由系统确认安装。")
                         .setNegativeButton("稍后",null).setPositiveButton("立即更新",(d,i)->install(a,key,asset,next)).show();
                     });

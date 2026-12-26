@@ -7,6 +7,7 @@ mod link;
 mod pairing;
 mod panel;
 mod protocol;
+mod settings;
 mod tray;
 mod update;
 
