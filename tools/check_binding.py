@@ -8,6 +8,37 @@ from tempfile import TemporaryDirectory
 
 stubs = {
 "android/content/Context": "public class Context {}",
+"android/os/SystemClock": """
+public class SystemClock {
+    public static long now=11000;
+    public static long elapsedRealtime(){return now;}
+}""",
+"android/view/View": """
+public class View {
+    public interface OnAttachStateChangeListener{
+        void onViewAttachedToWindow(View v);
+        void onViewDetachedFromWindow(View v);
+    }
+    public OnAttachStateChangeListener observer;
+    public Runnable pending;
+    public boolean shown=true,attached=true;
+    public boolean isShown(){return shown;}
+    public boolean isAttachedToWindow(){return attached;}
+    public int getWindowVisibility(){return 0;}
+    public boolean post(Runnable r){r.run();return true;}
+    public boolean postDelayed(Runnable r,long ms){pending=r;return true;}
+    public boolean removeCallbacks(Runnable r){pending=null;return true;}
+    public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){observer=l;}
+}""",
+"android/widget/TextView": """
+public class TextView extends android.view.View {
+    private CharSequence text="";
+    public CharSequence getText(){return text;}
+    public void setText(CharSequence value){text=value;}
+    public void tick(){android.os.SystemClock.now+=3001;pending.run();}
+}""",
+"kotlin/Unit": "public class Unit {public static final Unit INSTANCE=new Unit();}",
+"kotlin/jvm/functions/Function2": "public interface Function2 {Object invoke(Object result,Object error);}",
 "android/os/Looper": "public class Looper { public static Looper getMainLooper(){return new Looper();} }",
 "android/os/Handler": """
 public class Handler {
@@ -54,6 +85,13 @@ public class BindingTest {
     public static class Server {
         int opens;
         boolean configured;
+        int polls;
+        boolean active=true;
+        public void rpc(String name,JSONObject params,kotlin.jvm.functions.Function2 callback){
+            assert name.equals("box/status") && params.getBoolean("identity");
+            polls++;
+            callback.invoke(new JSONObject().put("codex",false).put("codexRunning",active).put("login","custom"),null);
+        }
         public boolean getConfigured(){return configured;}
         public boolean getReady(){return configured;}
         public void configure(String url,String token){
@@ -83,6 +121,21 @@ public class BindingTest {
         Vault.record=original;
         Link.start(phone,first);
         assert Link.bound() && !Link.paused() && first.opens==1;
+        android.widget.TextView view=new android.widget.TextView();
+        Link.status(view);
+        assert first.polls==1 && view.getText().toString().contains("已启动");
+        first.active=false;
+        view.tick();
+        assert first.polls==2 && view.getText().equals("未启动");
+        view.shown=false;
+        view.tick();
+        assert first.polls==2;
+        first.active=true;view.shown=true;
+        view.tick();
+        assert first.polls==3 && view.getText().toString().contains("第三方 API");
+        view.observer.onViewDetachedFromWindow(view);
+        assert view.pending==null;
+        System.out.println("Status RPC / active / stopped / hidden / resumed / detached OK");
         Runnable delayed=Handler.delayed;
         Link.pause(phone);
         delayed.run();

@@ -4,7 +4,33 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 from websockets.sync.client import connect
 from websockets.exceptions import InvalidStatus
-from check_desktop import start, attach, profile
+from check_desktop import start, attach, profile, env
+
+# Exercise all login modes without reading or writing an actual Codex profile.
+fixture=profile/'synthetic-codex'
+if '--check-login' in sys.argv:
+    fixture.mkdir()
+    env['CODEX_HOME']=str(fixture)
+
+def login_changes(c):
+    import base64
+    address='codex-box-test@example.org'
+    claims=base64.urlsafe_b64encode(json.dumps({'email':address}).encode()).rstrip(b'=').decode()
+    login={'auth_mode':'chatgpt','tokens':{'id_token':'fixture.'+claims+'.example'}}
+    for mode,config,auth in [
+            ('chatgpt','',login),
+            ('openai','',{'auth_mode':'apikey'}),
+            ('custom','model_provider="custom"',login),
+            ('unknown','',{})]:
+        (fixture/'config.toml').write_text(config,encoding='utf8')
+        (fixture/'auth.json').write_text(json.dumps(auth),encoding='utf8')
+        if mode!='chatgpt':time.sleep(3.2)
+        c.send('{"id":12,"method":"box/status","params":{"identity":true}}')
+        actual=json.loads(c.recv(8))['result']
+        expected={'codexRunning':True,'login':mode}
+        if mode=='chatgpt':expected['email']=address
+        assert expected==actual,mode
+    print('Login switching and response field limits OK',flush=True)
 
 def end(page,proc):
     page.evaluate("window.__TAURI_INTERNALS__.invoke('control',{action:'quit'})")
@@ -98,6 +124,7 @@ def check(pw):
             # Complete the desktop handshake, without requesting frames or inputs.
             with client(url,ctx,token,fresh):
                 pass
+            if '--check-login' in sys.argv:login_changes(c)
             print('phone process reconnect OK',flush=True)
         end(page,proc)
         time.sleep(1)

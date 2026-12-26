@@ -75,11 +75,12 @@
 - 使用 JDK 21 和测试依赖 org.json 20250517 运行离线重置测试。将 jar 放在 .work/deps/json-test.jar 后执行下列命令。测试使用合成响应，不访问真实账号。
 
 ```powershell
-javac --release 8 -encoding UTF-8 -cp .work/deps/json-test.jar -d .work/reset-test android/ResetCredits.java tools/CheckReset.java
+javac --release 8 -encoding UTF-8 -cp .work/deps/json-test.jar -d .work/reset-test android/ResetCredits.java tools/CheckReset.java android/Radar.java tools/CheckRadar.java
 java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckReset
+java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckRadar
 ```
 
-- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.4.1/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 --check-codex 验证两次连接和重启后的进程与登录类型。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
+- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.4.1/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，用已登录的 GitHub CLI 验证启动检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。服务未接入 Codex 会话或文件传输。
 - Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.4.1`。保留 Cargo.lock 和 package-lock.json。
