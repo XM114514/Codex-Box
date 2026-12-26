@@ -11,12 +11,14 @@ def shell(*args):
 
 
 def lookup(label, *, tap=False):
-    for _ in range(4):
+    root=None
+    for _ in range(6):
         time.sleep(.8)
-        dump=shell('uiautomator','dump','/dev/tty')
-        if '</hierarchy>' not in dump:
+        # Non-interactive adb runners do not guarantee a tty for the XML stream.
+        path='/sdcard/codexbox-test.xml'
+        if 'dumped to' not in shell('uiautomator','dump',path):
             continue
-        root=ET.fromstring(dump[dump.index('<hierarchy'):dump.index('</hierarchy>')+12])
+        root=ET.fromstring(shell('cat',path))
         for node in root.iter('node'):
             attrs=node.attrib
             if label in (attrs.get('text'),attrs.get('content-desc')):
@@ -25,6 +27,10 @@ def lookup(label, *, tap=False):
                     shell('input','tap',(x+x2)//2,(y+y2)//2)
                 print('OK',label,flush=True)
                 return attrs
+    print('Focus', [s for s in shell('dumpsys','window','windows').splitlines() if 'mCurrentFocus' in s])
+    if root is not None:
+        print('Visible controls',[(v.get('text') or v.get('content-desc'))[:38] for v in root.iter('node')
+              if v.get('text') or v.get('content-desc')][:25])
     raise AssertionError('Missing control: '+label)
 
 
@@ -34,7 +40,11 @@ def tap(label):
 
 if __name__=='__main__':
     assert shell('getprop','ro.kernel.qemu')=='1'
-    shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity')
+    shell('input','keyevent','KEYCODE_WAKEUP')
+    shell('wm','dismiss-keyguard')
+    shell('settings','put','system','screen_off_timeout',600000)
+    print(shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity'))
+    time.sleep(3)
     try:
         lookup('添加 Codex 账号')
         tap('设置')
