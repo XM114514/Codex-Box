@@ -57,4 +57,6 @@ jobs:
           curl -fsSL --retry 40 --retry-all-errors --retry-delay 15 --max-time 40 "https://github.com/XM114514/Codex-Box/releases/download/$TAG/CodexBox-$APK_VERSION.apk" -o app.apk
           echo "$SHA256  app.apk" | sha256sum -c -
           adb install app.apk
-          python tools/check_mobile_ui.py
+          python -m venv "$RUNNER_TEMP/ui-check"
+          "$RUNNER_TEMP/ui-check/bin/pip" -q install uiautomator2==3.15.4
+          "$RUNNER_TEMP/ui-check/bin/python" tools/check_mobile_ui.py

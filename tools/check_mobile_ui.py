@@ -14,11 +14,8 @@ def lookup(label, *, tap=False):
     root=None
     for _ in range(6):
         time.sleep(.8)
-        # Non-interactive adb runners do not guarantee a tty for the XML stream.
-        path='/sdcard/codexbox-test.xml'
-        if 'dumped to' not in shell('uiautomator','dump',path):
-            continue
-        root=ET.fromstring(shell('cat',path))
+        # The account countdown emits an accessibility event every second. Do not wait for idle.
+        root=ET.fromstring(device.dump_hierarchy(compressed=False))
         for node in root.iter('node'):
             attrs=node.attrib
             if label=='隐藏邮箱' and attrs.get('checkable')!='true':
@@ -42,6 +39,9 @@ def tap(label):
 
 if __name__=='__main__':
     assert shell('getprop','ro.kernel.qemu')=='1'
+    import uiautomator2 as u2
+    device=u2.connect()
+    device.jsonrpc.setConfigurator({"waitForIdleTimeout":0,"waitForSelectorTimeout":0})
     shell('input','keyevent','KEYCODE_WAKEUP')
     shell('wm','dismiss-keyguard')
     shell('settings','put','system','screen_off_timeout',600000)
@@ -50,12 +50,15 @@ if __name__=='__main__':
     try:
         lookup('添加 Codex 账号')
         tap('预览账号卡片')
+        pid=shell('pidof','cn.elaina.codexbox')
         refresh=tap('刷新全部账号')
         x,y,x2,y2=map(int,re.findall(r'\d+',refresh['bounds']))
         for _ in range(3):
             shell('input','tap',(x+x2)//2,(y+y2)//2)
         shell('input','swipe',500,1620,500,610,450)
         assert lookup('刷新全部账号')['bounds']==refresh['bounds']
+        assert pid and shell('pidof','cn.elaina.codexbox')==pid
+        print("Same process after 4 taps and scrolling",flush=True)
         tap('退出示例')
         tap('设置')
         lookup('账号管理')
@@ -86,6 +89,7 @@ if __name__=='__main__':
         lookup('扫码配置开机')
         # This device has no credentials and no LAN pairing. Exercise only its offline preview.
         tap('体验遥控示例')
+        time.sleep(1.2)
         shell('input','swipe',500,1500,500,530,380)
         tap('远程关机')
         lookup('确认关闭电脑？')
