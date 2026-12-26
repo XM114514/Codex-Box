@@ -382,6 +382,80 @@ fn serve(rx: mpsc::Receiver<Value>, state: &State, alive: &Arc<AtomicBool>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Only the helper starts an isolated, loopback-only Responses provider.
+    #[test]
+    #[ignore = "run with tools/check_agent.py"]
+    fn local_provider() {
+        let tmp = std::env::var("CODEXBOX_FIXTURE").expect("use tools/check_agent.py");
+        assert_eq!(std::env::var("CODEX_HOME").unwrap(), tmp);
+        assert_eq!(std::env::var("USERPROFILE").unwrap(), tmp);
+        let conf = std::fs::read_to_string(PathBuf::from(&tmp).join("config.toml")).unwrap();
+        assert!(conf.starts_with(r#"model_provider="local_test""#));
+        assert!(conf.contains("http://127.0.0.1:"));
+        crate::settings::reading(true);
+        crate::settings::agent(true);
+        let mut controller = Remote::default();
+        let mut reader = crate::library::Reader::default();
+        let mut id = String::new();
+        #[track_caller]
+        fn wait(mut check: impl FnMut() -> bool) {
+            let t = Instant::now();
+            while !check() {
+                assert!(t.elapsed().as_secs() < 20, "local server timed out");
+                std::thread::sleep(Duration::from_millis(80));
+            }
+        }
+        controller.request(&json!({"op":"models"}));
+        wait(|| {
+            let s = controller.request(&json!({"op":"status"}));
+            assert!(s["error"].is_null(), "{s}");
+            s["models"][0]["id"].is_string()
+        });
+        let available = controller.request(&json!({"op":"status"}));
+        let model = &available["models"][0];
+        for n in 0..3 {
+            let send = json!({"id":id,"op":"send","nonce":format!("message-{n}"),"permission":"read-only","model":model["id"],"effort":model["levels"][0],"text":"Local test"});
+            assert_eq!(controller.request(&send)["busy"], true);
+            wait(|| {
+                let s = controller.request(&json!({"op":"status"}));
+                assert!(s["error"].is_null(), "{s}");
+                if s["busy"] == true {
+                    return false;
+                }
+                if id.is_empty() {
+                    id = s["id"].as_str().unwrap().to_owned();
+                }
+                assert_eq!(s["id"], id);
+                if n == 2 {
+                    if s["running"] != true {
+                        return false;
+                    }
+                    assert_eq!(
+                        controller.request(&json!({"id":id,"op":"stop","nonce":"stop-now"}))["busy"],
+                        true
+                    );
+                    return true;
+                }
+                s["running"] == false
+            });
+            if n == 2 {
+                wait(|| controller.request(&json!({"op":"status"}))["stage"] == "interrupted");
+            } else {
+                assert_ne!(controller.request(&send)["busy"], true);
+                wait(|| reader.request(&json!({"op":"list"}))["items"][0]["id"] == id);
+                wait(|| {
+                    reader
+                        .request(&json!({"op":"open","id":id}))
+                        .to_string()
+                        .matches("local-test")
+                        .count()
+                        > n
+                });
+            }
+        }
+        controller.clear();
+        crate::settings::reading(false);
+    }
     #[test]
     fn restricted_turns() {
         let m = [json!({"id":"model","levels":["low","high"]})];
