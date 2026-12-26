@@ -16,6 +16,19 @@ def lookup(label, *, tap=False):
         time.sleep(.8)
         # The account countdown emits an accessibility event every second. Do not wait for idle.
         root=ET.fromstring(device.dump_hierarchy(compressed=False))
+        # A freshly booted cloud Pixel can report a launcher ANR above the app.
+        # Only acknowledge that specific system dialog. Never hide app crashes.
+        labels={n.get('text','') for n in root.iter('node')}
+        if any(t.startswith('Pixel Launcher') and 'responding' in t for t in labels):
+            wait=next((n for n in root.iter('node') if n.get('text')=='Wait' and n.get('package')=='android'),None)
+            if wait is not None:
+                x,y,x2,y2=map(int,re.findall(r'\d+',wait.get('bounds')))
+                shell('input','tap',(x+x2)//2,(y+y2)//2)
+                print('Wait for Pixel Launcher',flush=True)
+                time.sleep(2)
+                if label=='添加 Codex 账号':
+                    shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity')
+                continue
         for node in root.iter('node'):
             attrs=node.attrib
             if label in ('隐藏邮箱','锁定受控端','受控端静音') and attrs.get('checkable')!='true':
