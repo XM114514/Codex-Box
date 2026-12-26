@@ -65,6 +65,8 @@ def initialize(c,page):
     c.send('{"id":3,"method":"box/status"}')
     status=json.loads(c.recv(5))['result']
     assert set(status)=={'codexRunning'} and isinstance(status['codexRunning'],bool)
+    c.send('{"id":51,"method":"box/display"}')
+    assert json.loads(c.recv(5))['result']=={'displayMode':'normal','streaming':False}
     if '--check-codex' in sys.argv:
         assert info['codexRunning'] is True and status['codexRunning'] is True
         c.send('{"id":4,"method":"box/status","params":{"identity":true}}')

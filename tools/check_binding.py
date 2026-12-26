@@ -38,6 +38,18 @@ public class TextView extends android.view.View {
     public void tick(){android.os.SystemClock.now+=3001;pending.run();}
 }""",
 "kotlin/Unit": "public class Unit {public static final Unit INSTANCE=new Unit();}",
+"kotlin/jvm/functions/Function0": "public interface Function0 {Object invoke();}",
+"cn/elaina/codexbox/ConsoleActivity": """
+public class ConsoleActivity extends android.app.Activity {
+    public static class Pane {
+        public int updates;
+        public void syncControls(){updates++;}
+    }
+    public String panelMode="displayOff";
+    public Pane desk=new Pane();
+    public int refreshed;
+    private kotlin.jvm.functions.Function0 overview=()->{refreshed++;return kotlin.Unit.INSTANCE;};
+}""",
 "kotlin/jvm/functions/Function2": "public interface Function2 {Object invoke(Object result,Object error);}",
 "android/os/Looper": "public class Looper { public static Looper getMainLooper(){return new Looper();} }",
 "android/os/Handler": """
@@ -87,7 +99,14 @@ public class BindingTest {
         boolean configured;
         int polls;
         boolean active=true;
+        String mode="displayOff";
+        int statusReads;
         public void rpc(String name,JSONObject params,kotlin.jvm.functions.Function2 callback){
+            if(name.equals("box/display")){
+                statusReads++;
+                callback.invoke(new JSONObject().put("displayMode",mode),null);
+                return;
+            }
             assert name.equals("box/status") && params.getBoolean("identity");
             polls++;
             callback.invoke(new JSONObject().put("codex",false).put("codexRunning",active).put("login","chatgpt").put("route","ccProxyCustom"),null);
@@ -160,6 +179,21 @@ public class BindingTest {
         Link.start(new Activity(),third);
         assert third.opens==1 && Link.online() && original.equals(Vault.record);
         System.out.println("Start / pause / pending retry / restore / resume / reopen OK");
+        var panel=new cn.elaina.codexbox.ConsoleActivity();
+        Link.watchDisplay(panel,"displayOff");
+        Handler.delayed.run();
+        assert third.statusReads==1 && panel.panelMode.equals("displayOff") && panel.refreshed==0;
+        third.mode="normal";
+        Handler.delayed.run();
+        assert third.statusReads==2 && panel.panelMode.equals("normal");
+        assert panel.desk.updates==1 && panel.refreshed==1;
+        panel.panelMode="privacyScreen";
+        Link.watchDisplay(panel,"privacyScreen");
+        var pending=Handler.delayed;
+        Link.watchDisplay(panel,"normal");
+        pending.run();
+        assert third.statusReads==2 && panel.refreshed==1;
+        System.out.println("Display mode / PC restore / stale callback OK");
     }
 }"""
 }
