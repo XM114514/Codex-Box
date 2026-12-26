@@ -57,7 +57,7 @@ public final class Remote {
     public static boolean control(Activity a,Object action){
         try{
             if(!Link.online()||field("previewHost").getBoolean(a))return false;
-            String mode=(String)action.getClass().getMethod("getId").invoke(action);
+            String mode=action instanceof String?(String)action:(String)action.getClass().getMethod("getId").invoke(action);
             if(!("normal".equals(mode)||"privacyScreen".equals(mode)||"displayOff".equals(mode)))return false;
             if(pending&&!"normal".equals(mode)){show(a,"正在更新显示状态");return true;}
             int serial=++sequence;
@@ -96,40 +96,47 @@ public final class Remote {
             });
         });
     }
-    public static void privacy(Activity a,LinearLayout panel,android.app.Dialog d){
-        if(!Link.online())return;
-        Options.button(panel,playing()?"恢复电脑声音":"仅手机播放声音",v->{
-            d.dismiss();
-            try{
-                if(!playing()&&field("desk").get(a)==null){
-                    Method open=base().getDeclaredMethod("openDesktop");open.setAccessible(true);open.invoke(a);
-                }
-                awaitAudio(a,(TextView)v,Link.epoch(),30);
-            }catch(Exception e){show(a,"请进入电脑控制后操作");}
-        });
-    }
-    static void awaitAudio(Activity a,TextView button,int epoch,int left){
-        if(epoch!=Link.epoch()||!Link.online()||a.isFinishing()||a.isDestroyed())return;
+    static boolean changing(){return pending;}
+    private static int awaiting;
+    static boolean startingSound(){return awaiting!=0;}
+    static void toggleSound(Activity a,TextView button){
+        if(awaiting!=0)return;
         if(playing()){audio(a,button);return;}
+        int ticket=++generation;
+        awaiting=ticket;
+        ui.postDelayed(()->{if(awaiting==ticket)awaiting=0;},15000);
+        try{
+            if(!playing()&&field("desk").get(a)==null){
+                Method open=base().getDeclaredMethod("openDesktop");open.setAccessible(true);open.invoke(a);
+            }
+            awaitAudio(a,button,Link.epoch(),30,ticket);
+        }catch(Exception e){awaiting=0;show(a,"请进入电脑控制后操作");}
+    }
+    static void awaitAudio(Activity a,TextView button,int epoch,int left,int ticket){
+        if(ticket!=awaiting)return;
+        if(epoch!=Link.epoch()||!Link.online()||a.isFinishing()||a.isDestroyed()){awaiting=0;return;}
         Link.rpc("box/display",r->{
             try{
-                if(field("desk").get(a)==null||r==null||left<=0){show(a,"请检查电脑是否允许控制");return;}
-                if(r.optBoolean("streaming"))audio(a,button);
-                else ui.postDelayed(()->awaitAudio(a,button,epoch,left-1),300);
-            }catch(Exception e){show(a,"请重新进入电脑控制");}
+                if(ticket!=awaiting)return;
+                if(epoch!=Link.epoch()||field("desk").get(a)==null||r==null||left<=0){awaiting=0;show(a,"请检查电脑是否允许控制");return;}
+                if(r.optBoolean("streaming")){awaiting=0;if(!playing())audio(a,button);}
+                else ui.postDelayed(()->awaitAudio(a,button,epoch,left-1,ticket),300);
+            }catch(Exception e){awaiting=0;show(a,"请重新进入电脑控制");}
         });
     }
     static volatile int generation;
     static volatile boolean sound;
+    private static volatile boolean confirmed;
     static boolean playing(){return sound;}
+    static boolean audible(){return sound&&confirmed;}
     static void audio(Activity a,TextView label){
         if(sound){
-            ++generation;sound=false;
+            ++generation;sound=false;confirmed=false;
             Link.call("box/sound",args("op","stop"),ignored->{});
-            label.setText("仅手机播放声音");return;
+            label.setText("仅控制端播放声音");return;
         }
         int epoch=Link.epoch(),serial=++generation;
-        sound=true;label.setText("恢复电脑声音");
+        confirmed=false;sound=true;label.setText("恢复电脑声音");
         new Thread(()->{
             AudioTrack track=null;String error=null;
             try{
@@ -143,6 +150,7 @@ public final class Remote {
                     JSONObject response=fetch("box/sound",args("op",first?"start":"pull"),epoch);
                     first=false;
                     if(response.has("error")){error=response.getString("error");break;}
+                    if(serial==generation)confirmed=true;
                     byte[] data=Base64.decode(response.getString("pcm"),Base64.DEFAULT);
                     if(data.length>0&&serial==generation&&track.write(data,0,data.length)<0)throw new java.io.IOException();
                     Thread.sleep(data.length>15360?5:35);
@@ -153,7 +161,7 @@ public final class Remote {
                 String reason=error;
                 ui.post(()->{
                     if(serial!=generation)return;
-                    sound=false;label.setText("仅手机播放声音");
+                    sound=false;confirmed=false;label.setText("仅控制端播放声音");
                     if(epoch==Link.epoch()&&Link.online())Link.call("box/sound",args("op","stop"),ignored->{});
                     if(reason!=null&&!a.isDestroyed())show(a,reason);
                 });

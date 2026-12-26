@@ -41,15 +41,7 @@ public final class Options {
     }
     public static void remote(LinearLayout parent,Activity a){
         DeviceCard.render(parent,a);
-        if(Link.online()){
-            Remote.sync(a);
-            TextView library=Sheet.pill(a,"对话  ·  Codex 与 Chat    ›",0x16327cf6,Sheet.BLUE);
-            library.setOnClickListener(v->Reader.open(a));
-            parent.addView(library,Math.min(1,parent.getChildCount()));
-        }
-    }
-    public static void about(Activity a,LinearLayout parent){
-        button(parent,"版本更新",v->Updater.settings(a));
+        if(Link.online())Remote.sync(a);
     }
     public static void controls(View layout,Object pane,String mode){
         if(!(layout instanceof LinearLayout)||!"tools".equals(mode))return;
@@ -58,7 +50,7 @@ public final class Options {
         while(context instanceof ContextWrapper&&!(context instanceof Activity))context=((ContextWrapper)context).getBaseContext();
         if(!(context instanceof Activity))return;
         Activity a=(Activity)context;
-        button(panel,Remote.playing()?"恢复电脑声音":"仅手机播放声音",v->Remote.audio(a,(TextView)v));
+        button(panel,Remote.playing()?"恢复电脑声音":"仅控制端播放声音",v->Remote.audio(a,(TextView)v));
         button(panel,"画面设置",v->video(a,pane));
         View option=panel.getChildAt(panel.getChildCount()-1);
         panel.removeView(option);panel.addView(option,0);

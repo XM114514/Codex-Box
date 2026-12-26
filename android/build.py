@@ -12,7 +12,7 @@ android = sdk/'platforms/android-35/android.jar'
 apktool=os.environ.get('APKTOOL_JAR',r'D:\Program\Code\reverse\apktool\apktool.jar')
 build=root/'.work/android'
 build.mkdir(parents=True,exist_ok=True)
-dist=root/'release'/'0.5.0'
+dist=root/'release'/'0.5.1'
 dist.parent.mkdir(exist_ok=True)
 dist.mkdir(exist_ok=True)
 zxing=root/'.work/deps/zxing.jar'
@@ -38,7 +38,7 @@ def edit(path,pairs):
 edit(work/'AndroidManifest.xml',[
     ('<application ', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><uses-permission android:name="android.permission.CAMERA"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>\n    <application '),
     ('</application>','<provider android:name="box.mobile.PackageFile" android:authorities="cn.elaina.codexbox.update" android:exported="false" android:grantUriPermissions="true"/><activity android:name="box.mobile.ScanActivity" android:screenOrientation="portrait" android:exported="false"/>\n    </application>')])
-edit(work/'apktool.yml',[('versionCode: 11','versionCode: 19'),('versionName: 1.6.4','versionName: 1.11.0')])
+edit(work/'apktool.yml',[('versionCode: 11','versionCode: 20'),('versionName: 1.6.4','versionName: 1.12.0')])
 smali=work/'smali/cn/elaina/codexbox'
 def before(old,new):return (old,new+'\n\n    '+old)
 def escape(text):return text.encode('unicode_escape').decode('ascii')
@@ -66,7 +66,7 @@ edit(smali/'DesktopPipe.smali',[
     before('invoke-virtual {v1}, Lokhttp3/Request$Builder;->build()Lokhttp3/Request;',
            'invoke-static {v1}, Lbox/mobile/Link;->desktop(Ljava/lang/Object;)V')])
 for name in ['MainActivity.smali','AppServer$connect$1.smali']:
-    edit(smali/name,[('"1.6.4"','"1.11.0"')])
+    edit(smali/name,[('"1.6.4"','"1.12.0"')])
 edit(smali/'ConsoleActivity.smali',[
     before('invoke-virtual {v0}, Lcn/elaina/codexbox/AppServer;->resume()V',
         'invoke-static {p0, v0}, Lbox/mobile/Link;->start(Landroid/app/Activity;Ljava/lang/Object;)V'),
@@ -75,9 +75,7 @@ edit(smali/'ConsoleActivity.smali',[
     before('invoke-virtual {v0}, Lcn/elaina/codexbox/AppServer;->disconnect()V','invoke-static {}, Lbox/mobile/Link;->disconnect()V')])
 edit(smali/'MainActivity.smali',[
     before('.line 369\n    new-instance v15, Lcn/elaina/codexbox/MainActivity$$ExternalSyntheticLambda46;',
-        'move-object/from16 v0, p1\n    iget-boolean v1, v9, Lcn/elaina/codexbox/MainActivity;->demo:Z\n    invoke-static {v9, v8, v0, v1}, Lbox/mobile/Options;->reset(Landroid/app/Activity;Landroid/widget/LinearLayout;Ljava/lang/Object;Z)V'),
-    before('.line 572\n    invoke-static/range {v0 .. v5}, Lcn/elaina/codexbox/ConsoleActivity;->present$default',
-        'invoke-static {v0, v2}, Lbox/mobile/Options;->about(Landroid/app/Activity;Landroid/widget/LinearLayout;)V')])
+        'move-object/from16 v0, p1\n    iget-boolean v1, v9, Lcn/elaina/codexbox/MainActivity;->demo:Z\n    invoke-static {v9, v8, v0, v1}, Lbox/mobile/Options;->reset(Landroid/app/Activity;Landroid/widget/LinearLayout;Ljava/lang/Object;Z)V')])
 # Keep the original developer-mode exit, remove the scanner entry in both locations.
 main=smali/'MainActivity.smali'
 # The original session-capability flag does not measure process presence.
@@ -188,16 +186,14 @@ edit(smali/'ConsoleActivity.smali',[
     if-eqz v0, :box_original
     return-void
     :box_original"""),
-    (escape("状态未确认"),"等待电脑状态"),
-    before('.line 353\n    invoke-direct {p0}, Lcn/elaina/codexbox/ConsoleActivity;->getModes()Ljava/util/List;',
-           'invoke-static {p0, v11, v10}, Lbox/mobile/Remote;->privacy(Landroid/app/Activity;Landroid/widget/LinearLayout;Landroid/app/Dialog;)V'),
-    ('请先进入电脑控制。关闭显示器需要支持 DDC/CI 的单台外接屏。退出控制自动恢复，也可在电脑按 Ctrl + Alt + F11。',
-     '开启防窥将自动进入电脑控制。关闭显示器需单屏支持 DDC/CI。退出控制或按 Ctrl + Alt + F11 恢复。')])
+    (escape("状态未确认"),"等待电脑状态")])
+import mobile_build
+mobile_build.hooks(smali, edit, escape)
 run("node","android/pack.mjs",work/"assets"/"reader")
-classes=build/'java1110'
-dex=build/'dex1110'
-for d in (classes,dex):d.mkdir(exist_ok=True)
-run('javac','--release','8','-encoding','UTF-8','-classpath',str(android)+os.pathsep+str(zxing),'-d',classes,*sorted((root/'android').glob('*.java')))
+(work/'assets'/'THIRD-PARTY.txt').write_bytes((root/'THIRD-PARTY.txt').read_bytes())
+classes=mobile_build.compile_ui(root,android,zxing,build,run)
+dex=build/'dex1120'
+dex.mkdir(exist_ok=True)
 run('java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',android,'--output',dex,zxing,*sorted(classes.rglob('*.class')))
 tool('b',work,'-o',build/'unsigned.apk')
 with zipfile.ZipFile(build/'unsigned.apk','a') as z:z.write(dex/'classes.dex','classes2.dex')
@@ -207,12 +203,12 @@ pw=build/'local-password'
 if not key.exists():
     pw.write_text(secrets.token_hex(32))
     run('keytool','-genkeypair','-keyalg','RSA','-keysize',3072,'-alias','alpha','-keystore',key,'-storepass:file',pw,'-dname','CN=Codex Box local alpha','-validity',3650)
-out=dist/'CodexBox-1.11.0.apk'
+out=dist/'CodexBox-1.12.0.apk'
 sign=['java','-jar',tools/'lib/apksigner.jar']
 run(*sign,'sign','--v4-signing-enabled','false','--ks',key,'--ks-pass','file:'+str(pw),'--out',out,build/'aligned.apk')
 run(*sign,'verify','--verbose',out)
 meta=subprocess.check_output([str(tools/'aapt.exe'),'dump','badging',str(out)]).decode('utf-8','replace')
-assert "name='cn.elaina.codexbox' versionCode='19' versionName='1.11.0'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
+assert "name='cn.elaina.codexbox' versionCode='20' versionName='1.12.0'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
 assert "name='android.permission.CAMERA'" in meta
 with zipfile.ZipFile(out) as apkfile:
     assert b'Lbox/mobile/Link;' in apkfile.read('classes.dex')
@@ -220,6 +216,8 @@ with zipfile.ZipFile(out) as apkfile:
     for file in ['index.html','reader.js','reader.css']:assert apkfile.getinfo('assets/reader/'+file).file_size>0
     extension=apkfile.read('classes2.dex')
     assert b'Landroid/app/AlertDialog;' not in extension
+    assert b'Lbox/mobile/Mobile;' in extension and b'DecelerateEasing;' in extension
+    assert b'github_pat_' not in extension and b'Lbox/mobile/Mobile;' in apkfile.read('classes.dex')
     for part in [b'Lbox/mobile/ScanActivity;',b'Lbox/mobile/Sheet;',b'Lbox/mobile/DeviceCard;',b'pauseBox',b'box/unpair',b'CBW1',b'Lbox/mobile/Forecast;',b'Lbox/mobile/Avatar;',b'Lbox/mobile/Portraits;',b'https://chatgpt.com/backend-api/me',b'boxCredit',b'initialHomeSummary',b'box/display']:
         assert part in extension,part
 print(meta.splitlines()[0])

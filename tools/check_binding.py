@@ -168,7 +168,7 @@ public class BindingTest {
         assert first.polls==2;
         first.active=true;view.shown=true;
         view.tick();
-        assert first.polls==3 && channel.getText().toString().contains("第三方 API") && identity.getText().equals("ChatGPT");
+        assert first.polls==3 && channel.getText().toString().contains("第三方 API") && identity.getText().equals("已隐藏");
         view.observer.onViewDetachedFromWindow(view);
         assert view.pending==null;
         System.out.println("Status RPC / active / stopped / hidden / resumed / detached OK");
@@ -213,7 +213,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1110"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1120"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

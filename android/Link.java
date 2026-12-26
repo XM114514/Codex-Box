@@ -156,7 +156,7 @@ public final class Link implements X509TrustManager {
                 String account=obj.optString("email","");
                 Activity a=screen.get();
                 boolean hide=a!=null&&a.getSharedPreferences("appearance",0).getBoolean("private",false);
-                return "ChatGPT"+(hide||account.isEmpty()?"":"\n"+account);
+                return hide?"已隐藏":account.isEmpty()?"已登录":account;
             default:return "未确认";
         }
     }
@@ -165,11 +165,11 @@ public final class Link implements X509TrustManager {
         switch(obj.optString("route","")){
             case "official":return "OpenAI 官方（配置）";
             case "thirdParty":return "第三方 API（配置）";
-            case "ccOfficial":return "官方（CC Switch 选择）";
-            case "ccProxyOfficial":return "CC Switch · 官方";
-            case "ccProxyCustom":return "CC Switch · 第三方 API";
-            case "ccProxy":return "CC Switch · 上游未知";
-            case "ccUnconfirmed":return "CC Switch 在运行 · 路由未确认";
+            case "ccOfficial":return "官方（CCswitch）";
+            case "ccProxyOfficial":return "CCswitch · 官方";
+            case "ccProxyCustom":return "CCswitch · 第三方 API";
+            case "ccProxy":return "CCswitch · 上游未知";
+            case "ccUnconfirmed":return "CCswitch 在运行 · 路由未确认";
             case "magpie":return "Magpie · 上游未知";
             case "local":return "本地网关 · 上游未知";
             case "offline":return "本地网关未监听";

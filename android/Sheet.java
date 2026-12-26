@@ -105,7 +105,7 @@ final class Sheet extends Dialog {
             }
             LinearLayout buttons=new LinearLayout(a);
             if(negative!=null){
-                TextView secondary=pill(a,negative,soft,ink);bind(secondary,dialog,-2,no);
+                TextView secondary=pill(a,negative,soft,"取消".equals(negative)?RED:ink);bind(secondary,dialog,-2,no);
                 buttons.addView(secondary,new LinearLayout.LayoutParams(0,-2,1));
             }
             if(positive!=null){

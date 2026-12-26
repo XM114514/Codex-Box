@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           tag="$RELEASE_TAG"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          gh repo view "$GH_REPO" --json visibility -q .visibility | grep -x PRIVATE
+          gh repo view "$GH_REPO" --json visibility -q .visibility | grep -x PUBLIC
           gh release view "$tag" --json isDraft,targetCommitish | jq -e --arg sha "$BUILD_COMMIT" '.isDraft and .targetCommitish==$sha'
           gh release download "$tag" -p 'CodexBox-*.apk'
           apk=(CodexBox-*.apk)

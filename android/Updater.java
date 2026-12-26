@@ -5,48 +5,74 @@ import android.content.pm.*;
 import android.net.Uri;
 import android.widget.*;
 import android.provider.Settings;
-import android.text.InputType;
 import java.io.*;
 import java.net.*;
 import javax.net.ssl.HttpsURLConnection;
 import java.security.MessageDigest;
-import org.json.*;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class Updater {
-    private static final String URL_BASE="https://api.github.com/repos/XM114514/Codex-Box/releases/";
+    private static final String URL_BASE="https://github.com/XM114514/Codex-Box/releases/latest/download/";
     private static final AtomicBoolean busy=new AtomicBoolean();
-    private static volatile long last;
-    private static volatile String status="尚未检查";
+    private static final Set<TextView> versions=Collections.newSetFromMap(new WeakHashMap<>());
+    private static long last;
+    private static String offered="";
+    private static ReleaseInfo available;
+    private static boolean manualRequest;
+
     static void boot(Activity a){
-        long now=android.os.SystemClock.elapsedRealtime();
-        if(last==0||now-last>=60000)check(a,false);
+        // Drop only the obsolete update credential. Pairing and account data are independent.
+        a.getSharedPreferences("vault",0).edit().remove("github").apply();
+        if(last==0||android.os.SystemClock.elapsedRealtime()-last>=60000)check(a,false);
+        else if(available!=null)offer(a,false);
     }
-    static void settings(Activity a){
-        boolean linked=!Vault.read(a,"github").isEmpty();
-        new Sheet.Builder(a).setTitle("Codex Box 1.11.0")
-          .setMessage(linked?status+"。已启用启动检查。安装前将验证文件摘要、包名与签名。":"私库更新需提供仅限 XM114514/Codex-Box 的细粒度令牌，Contents 只读。令牌由 Android Keystore 保护。")
-          .setPositiveButton(linked?"检查更新":"配置令牌",(d,i)->{if(linked)check(a,true);else configure(a);})
-          .setNegativeButton("关闭",null)
-          .setNeutralButton(linked?"移除令牌":"创建令牌",(d,i)->{
-              if(linked)Vault.save(a,"github","");
-              else try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new")));}catch(Exception e){toast(a,"请在 GitHub 设置里创建令牌");}
-          }).show();
+    static void manual(Activity a){
+        if(available!=null)offer(a,true);else check(a,true);
     }
-    private static void configure(Activity a){
-        EditText field=new EditText(a);field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        field.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);field.setHint("github_pat_…");
-        Sheet d=new Sheet.Builder(a).setTitle("只读令牌").setView(field).setNegativeButton("取消",null)
-          .setPositiveButton("保存并检测",(x,i)->{
-              String key=field.getText().toString().trim();field.getText().clear();
-              if(!key.matches("github_pat_[A-Za-z0-9_]{30,240}")||!Vault.save(a,"github",key)){toast(a,"请检查细粒度令牌或系统密钥库");return;}
-              check(a,true);
-          }).create();
-        d.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);d.show();
+    static void bind(Activity a,TextView view){
+        versions.add(view);
+        dot(view);
+        view.setOnClickListener(v->manual(a));
     }
+    private static void dot(TextView view){
+        int d=Math.round(view.getResources().getDisplayMetrics().density*7);
+        android.graphics.drawable.GradientDrawable mark=new android.graphics.drawable.GradientDrawable();
+        mark.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        mark.setColor(0xffff424f);mark.setBounds(0,0,d,d);
+        view.setCompoundDrawablePadding(d);
+        view.setCompoundDrawablesRelative(available!=null?mark:null,null,null,null);
+    }
+    private static void offer(Activity a,boolean manual){
+        if(a.isFinishing()||a.isDestroyed()||available==null)return;
+        if(!manual&&!a.hasWindowFocus()){
+            // An onResume check can complete before the first frame, or behind an existing sheet.
+            android.view.View decor=a.getWindow().getDecorView();
+            decor.getViewTreeObserver().addOnWindowFocusChangeListener(
+                new android.view.ViewTreeObserver.OnWindowFocusChangeListener(){
+                    @Override public void onWindowFocusChanged(boolean focused){
+                        if(!focused)return;
+                        decor.getViewTreeObserver().removeOnWindowFocusChangeListener(this);
+                        decor.post(()->offer(a,false));
+                    }
+                });
+            return;
+        }
+        try{
+            PackageInfo local=a.getPackageManager().getPackageInfo(a.getPackageName(),0);
+            SharedPreferences prefs=a.getSharedPreferences("updates",0);
+            int muted=prefs.getInt("mutedBuild",-1);
+            ReleaseInfo release=available;
+            if(!release.prompt(manual,local.versionCode,muted,offered))return;
+            offered=release.version;
+            Mobile.offer(a,local.versionName,release.version,muted==local.versionCode,
+                value->prefs.edit().putInt("mutedBuild",value?local.versionCode:-1).apply(),
+                ()->install(a,release));
+        }catch(PackageManager.NameNotFoundException ignored){}
+    }
+    public interface Mute {void set(boolean value);}
     private static void toast(Activity a,String msg){a.runOnUiThread(()->Toast.makeText(a,msg,Toast.LENGTH_LONG).show());}
-    private static byte[] get(String route,String key,int max) throws Exception{
+    private static byte[] get(String route,int max) throws Exception{
         URL u=new URL(URL_BASE+route);
         for(int n=0;n<4;n++){
             if(!u.getProtocol().equals("https"))throw new IOException();
@@ -54,10 +80,9 @@ public final class Updater {
             try{
                 c.setConnectTimeout(10000);c.setReadTimeout(20000);c.setInstanceFollowRedirects(false);c.setUseCaches(false);
                 c.setRequestProperty("User-Agent","CodexBox-Android");
-                c.setRequestProperty("Accept",route.equals("latest")?"application/vnd.github+json":"application/octet-stream");
-                if(n==0)c.setRequestProperty("Authorization","Bearer "+key);
+                c.setRequestProperty("Accept","*/*");
                 int status=c.getResponseCode();
-                if(status==302||status==307){u=new URL(u,c.getHeaderField("Location"));continue;}
+                if(status==301||status==302||status==303||status==307||status==308){u=new URL(u,c.getHeaderField("Location"));continue;}
                 if(status!=200||c.getContentLengthLong()>max)throw new IOException();
                 try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                     byte[] buf=new byte[32768];int count;
@@ -71,49 +96,36 @@ public final class Updater {
         }
         throw new IOException();
     }
-    static void check(Activity a,boolean manual){
+    private static void check(Activity a,boolean manual){
+        manualRequest|=manual;
         if(!busy.compareAndSet(false,true))return;
-        if(manual)toast(a,"正在检查版本…");
+        last=android.os.SystemClock.elapsedRealtime();
         new Thread(()->{
             try{
-                String key=Vault.read(a,"github");
-                if(key.isEmpty())return;
-                last=android.os.SystemClock.elapsedRealtime();status="正在检查更新";
-                JSONObject release=new JSONObject(new String(get("latest",key,1048576),"UTF-8"));
-                if(release.getBoolean("draft")||release.getBoolean("prerelease"))throw new IOException();
-                JSONArray list=release.getJSONArray("assets");
-                for(int j=0;j<list.length();j++){
-                    JSONObject asset=list.getJSONObject(j);
-                    String name=asset.getString("name");
-                    if(!name.matches("CodexBox-[0-9]+\\.[0-9]+\\.[0-9]+\\.apk"))continue;
-                    String next=name.substring(9,name.length()-4);
-                    String current=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
-                    if(!newer(next,current)){status="已是最新版本";if(manual)toast(a,"已是最新版本");return;}
-                    status="发现新版本 "+next;
-                    a.runOnUiThread(()->{
-                        if(a.isFinishing()||a.isDestroyed())return;
-                        new Sheet.Builder(a).setTitle("发现新版本 "+next)
-                        .setMessage("当前版本 "+current+"。下载校验后由系统确认安装。")
-                        .setNegativeButton("稍后",null).setPositiveButton("立即更新",(d,i)->install(a,key,asset,next)).show();
-                    });
-                    return;
-                }
-                throw new IOException();
-            }catch(Exception e){last=0;status="检查失败，请检查网络与私库权限";if(manual)toast(a,"无法检查更新，请检查网络和私库只读权限");}
-            finally{busy.set(false);}
+                ReleaseInfo next=ReleaseInfo.parse(new String(get("SHA256SUMS.txt",16384),"UTF-8"));
+                String installed=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionName;
+                boolean newer=next.newer(installed);
+                a.runOnUiThread(()->{
+                    boolean ask=manualRequest;manualRequest=false;busy.set(false);
+                    available=newer?next:null;
+                    for(TextView view:versions)dot(view);
+                    if(newer)offer(a,ask);
+                    else if(ask)toast(a,"已是最新版本");
+                });
+            }catch(Exception e){
+                a.runOnUiThread(()->{
+                    busy.set(false);
+                    if(manualRequest)toast(a,"暂时无法检查更新，请检查网络");
+                    manualRequest=false;
+                });
+            }
         },"Release check").start();
     }
-    private static boolean newer(String v,String old){
-        String[] a=v.split("\\."),b=old.split("\\.");
-        for(int i=0;i<3;i++){
-            int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);
-            if(x!=y)return x>y;
-        }return false;
-    }
     @SuppressWarnings("deprecation")
-    private static void install(Activity a,String key,JSONObject asset,String version){
+    private static void install(Activity a,ReleaseInfo release){
+        String version=release.version;
         if(!a.getPackageManager().canRequestPackageInstalls()){
-            toast(a,"允许本应用安装更新后，返回再次点击检查更新");
+            toast(a,"允许本应用安装更新后，返回再次点击版本号");
             try{a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+a.getPackageName())));}catch(Exception ignored){}
             return;
         }
@@ -121,10 +133,10 @@ public final class Updater {
         toast(a,"正在下载并验证安装包…");
         new Thread(()->{
             try{
-                byte[] bytes=get("assets/"+asset.getLong("id"),key,33554432);
-                StringBuilder sum=new StringBuilder("sha256:");
+                byte[] bytes=get("CodexBox-"+version+".apk",33554432);
+                StringBuilder sum=new StringBuilder();
                 for(byte b:MessageDigest.getInstance("SHA-256").digest(bytes))sum.append(String.format(Locale.ROOT,"%02x",b&255));
-                if(!asset.getString("digest").equals(sum.toString())||bytes.length!=asset.getLong("size"))throw new IOException();
+                if(!release.digest.equals(sum.toString()))throw new IOException();
                 File file=PackageFile.file(a);
                 try(FileOutputStream out=new FileOutputStream(file)){out.write(bytes);}
                 PackageManager pm=a.getPackageManager();

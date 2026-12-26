@@ -27,7 +27,6 @@ final class DeviceCard {
             title.setSingleLine();title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
             top.addView(text(a,"设备信息  ›",14,BLUE,true));card.addView(top);
-            row(a,card,"连接地址",Link.url(a),ink);
             row(a,card,"连接状态",ready?"已连接":Link.paused()?"已暂停":"等待电脑上线",ready?0xff16ab82:ink);
             Link.status(row(a,card,"Codex","未连接电脑",ink),
                 row(a,card,"登录账号","—",ink),row(a,card,"模型渠道","—",ink));
@@ -68,7 +67,7 @@ final class DeviceCard {
     }
     static void details(Activity a){
         String info=a.getSharedPreferences("appearance",0).getString("lastHardware",Options.machine);
-        new Sheet.Builder(a).setTitle(Link.label(a)).setMessage((Link.online()?"当前设备":"上次连接")+"\n"+Link.url(a)+"\n\n"+info)
+        new Sheet.Builder(a).setTitle(Link.label(a)).setMessage((Link.online()?"当前设备":"上次连接")+"\n连接地址  "+Link.url(a)+"\n\n"+info)
             .setNeutralButton("解除配对",(d,i)->Link.unpair(a)).setPositiveButton("完成",null)
             .setNegativeButton("扫码配置开机",(d,i)->a.startActivityForResult(new Intent(a,ScanActivity.class).putExtra("wake",true),8493)).show();
     }

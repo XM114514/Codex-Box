@@ -1,4 +1,11 @@
-Codex Box 0.2.0 / Android 1.7.0 - third-party notices
+Codex Box - third-party notices
+
+Android motion
+Miuix UI 0.9.5-rc06 (AccelerateEasing, DecelerateEasing), Miuix contributors
+https://github.com/compose-miuix-ui/miuix
+AndroidX Compose Animation Core 1.8.3 (Easing), The Android Open Source Project
+https://developer.android.com/jetpack/androidx/releases/compose-animation
+Distributed under the Apache License 2.0 reproduced below.
 
 -------------------------
 

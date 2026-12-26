@@ -1,4 +1,4 @@
-# Publish a signed build to the owner's private repository. No credentials in command lines.
+# Publish a signed build to the owner's public repository. No credentials in command lines.
 [CmdletBinding()]
 param([switch]$SkipBuild)
 $ErrorActionPreference = 'Stop'
@@ -8,7 +8,7 @@ $version=(Get-Content -Raw tauri.conf.json|ConvertFrom-Json).version
 $tag="v$version"
 if ($version -notmatch '^\d+\.\d+\.\d+$') {throw 'Invalid version'}
 if ((git remote get-url --push origin) -cne "https://github.com/$repo.git" -or (git branch --show-current) -ne 'main'){throw 'Check branch and remote'}
-if ((gh repo view $repo --json visibility -q .visibility) -cne 'PRIVATE'){throw 'Only private releases are supported'}
+if ((gh repo view $repo --json visibility -q .visibility) -cne 'PUBLIC'){throw 'Only public releases are supported'}
 $sha=git rev-parse HEAD
 if ((git status --porcelain) -or $sha -ne (gh api "repos/$repo/commits/main" --jq .sha)){throw 'Push main and ensure a clean work tree first'}
 if ((git tag -l $tag) -or (git ls-remote --tags origin "refs/tags/$tag")) {throw 'Tag exists'}

@@ -1,0 +1,87 @@
+"""Compile the Kotlin View layer with the host's existing Kotlin runtime."""
+import hashlib
+import io
+import os
+from pathlib import Path
+import re
+import shutil
+import urllib.request
+import zipfile
+
+
+def hooks(smali, edit, escape):
+    main = smali / 'MainActivity.smali'
+    console = smali / 'ConsoleActivity.smali'
+
+    def method(file, signature, name):
+        data = file.read_text(encoding='utf8')
+        start = '.method private final ' + signature + '\n'
+        assert data.count(start) == 1, signature
+        body = data.split(start)[1].split('.end method')[0]
+        edit(file, [(start + body, start + '    .locals 0\n'
+            '    invoke-static/range {p0 .. p0}, Lbox/mobile/Mobile;->' + name +
+            '(Landroid/app/Activity;)V\n    return-void\n')])
+
+    method(main, 'settings()V', 'settings')
+    method(main, 'showAbout(Ljava/lang/String;)V', 'about')
+    method(console, 'displayDialog()V', 'privacy')
+    for line, extra in (
+        ('invoke-static {p0, v0, v1, v0}, Lcn/elaina/codexbox/AccountsActivity;->refresh$default',
+         'invoke-static {p0}, Lbox/mobile/Mobile;->spin(Landroid/app/Activity;)V'),
+        ('invoke-virtual {p0, v0}, Lcn/elaina/codexbox/MainActivity;->setPal',
+         'invoke-static {p0, v0}, Lbox/mobile/Mobile;->palette(Landroid/app/Activity;Ljava/lang/Object;)V')):
+        edit(main, [(line, extra + '\n    ' + line)])
+    home = main.read_text(encoding='utf8').split('.method private final home()V')[1].split('.end method')[0]
+    footer = home.split(escape('＋  添加账号'))[1]
+    assert footer.count('const/16 v20, 0x8') == 1
+    edit(main, [(footer, footer.replace('const/16 v20, 0x8', 'const/16 v20, 0x12'))])
+    accounts = smali / 'AccountsActivity.smali'
+    toast = 'const-string p1, "' + escape('已在同步、刚更新或需要重新授权') + '"\n\n    invoke-virtual {p0, p1}, Lcn/elaina/codexbox/AccountsActivity;->toast(Ljava/lang/String;)V'
+    edit(accounts, [(toast, 'nop')])
+    for file in (console, smali / 'DesktopPane.smali', smali / 'HostAction.smali'):
+        data = file.read_text(encoding='utf8')
+        for source, dest in [('被控端防窥模式','隐私模式'),('防窥','隐私'),('手机端','控制端'),
+                             ('横屏启动 · 虚拟鼠标与键盘','远程桌面、鼠标与键盘'),('WRRY','My PC')]:
+            data = data.replace(escape(source), dest).replace(source, dest)
+        file.write_text(data, encoding='utf8')
+    colors = smali / 'Colors.smali'
+    colors.write_text(re.sub(r'\.field private final (blue|primary|ice|control|line|surface|card|text|second):I',
+                             r'.field private \1:I', colors.read_text(encoding='utf8')), encoding='utf8')
+
+
+def compile_ui(root, android, zxing, build, run):
+    # Only two interpolators and their SAM interface. The View host has no Compose runtime.
+    aar = [
+        ('miuix', 'https://repo.maven.apache.org/maven2/top/yukonga/miuix/kmp/miuix-ui-android/0.9.5-rc06/miuix-ui-android-0.9.5-rc06.aar',
+         'bcf3bcf26ed4dd8c6730b0463f08bbcb8cc67d2f950913e294edea65d9a5f2c4',
+         ['top/yukonga/miuix/kmp/anim/' + t + 'Easing.class' for t in ('Decelerate','Accelerate')]),
+        ('easing','https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.8.3/animation-core-android-1.8.3.aar',
+         '24a964ca12d87a5e0cb15a084ec80a7da5588e49ed2a7195c4a640916bc08917',
+         ['androidx/compose/animation/core/Easing.class'])]
+    classes = build / 'java1120'
+    if classes.exists():
+        if classes.resolve().parent != build.resolve() or classes.is_symlink():
+            raise ValueError('Unexpected class output path')
+        shutil.rmtree(classes)
+    classes.mkdir()
+    for name, url, sha, wanted in aar:
+        path = zxing.parent / (name + '.aar')
+        if not path.exists():
+            urllib.request.urlretrieve(url, path)
+        if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            raise ValueError(name + ' checksum mismatch')
+        with zipfile.ZipFile(path) as bundle, zipfile.ZipFile(io.BytesIO(bundle.read('classes.jar'))) as jar:
+            for file in wanted:
+                jar.extract(file, classes)
+    jars = list(Path.home().glob('.gradle/wrapper/dists/gradle-9.2.1-bin/*/gradle-9.2.1/lib/kotlin-compiler-embeddable-2.2.20.jar'))
+    lib = Path(os.environ.get('KOTLIN_COMPILER_LIB', str(jars[0].parent) if jars else ''))
+    stdlib = lib / 'kotlin-stdlib-2.2.20.jar'
+    if not stdlib.is_file():
+        raise RuntimeError('Set KOTLIN_COMPILER_LIB to Gradle 9.2.1 lib/')
+    cp = os.pathsep.join(map(str, [android, zxing, classes, stdlib]))
+    java = sorted((root/'android').glob('*.java'))
+    run('java','-cp',lib/'*','org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+        '-no-stdlib','-no-reflect','-language-version','2.0','-api-version','2.0','-jvm-target','1.8',
+        '-classpath',cp,'-d',classes,*sorted((root/'android').glob('*.kt')),*java)
+    run('javac','--release','8','-encoding','UTF-8','-classpath',cp,'-d',classes,*java)
+    return classes
