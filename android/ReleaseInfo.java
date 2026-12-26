@@ -6,6 +6,7 @@ import java.util.regex.*;
 final class ReleaseInfo {
     private static final Pattern APK=Pattern.compile("^([0-9a-f]{64})  CodexBox-([0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6})\\.apk$",Pattern.MULTILINE);
     final String digest,version;
+    long asset;
     private ReleaseInfo(String digest,String version){this.digest=digest;this.version=version;}
     static ReleaseInfo parse(String manifest){
         Matcher m=APK.matcher(manifest);

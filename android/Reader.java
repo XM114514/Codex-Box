@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 import org.json.*;
 import static box.mobile.Remote.args;
 
-/** One isolated, local-origin document per viewing session. No JS interface or file access. */
+/** One isolated, local-origin document per viewing session. A same-origin message channel carries typed actions. No file access. */
 final class Reader extends WebViewClient {
     private final Activity a;
     private final Dialog dialog;
@@ -51,12 +51,13 @@ final class Reader extends WebViewClient {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         view.setWebViewClient(this);
         dialog.setContentView(view);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.setOnKeyListener((d,k,e)->{
             if(k!=KeyEvent.KEYCODE_BACK)return false;
             if(e.getAction()==KeyEvent.ACTION_UP)view.evaluateJavascript("window.boxBack&&window.boxBack()",v->{if(!"true".equals(v))dialog.dismiss();});
             return true;
         });
-        dialog.setOnDismissListener(d->{closed=true;view.stopLoading();view.destroy();media.clear();cloud.clear();});
+        dialog.setOnDismissListener(d->{closed=true;if(port!=null)port.close();view.stopLoading();view.destroy();media.clear();cloud.clear();});
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         view.loadUrl(BASE+"/index.html?dark="+Sheet.dark(a));
@@ -74,6 +75,34 @@ final class Reader extends WebViewClient {
             if(epoch!=Link.epoch()||!Link.online()||a.isFinishing()||a.isDestroyed()){dialog.dismiss();return;}
             view.postDelayed(this,1200);
         }},1200);
+    }
+    private WebMessagePort port;
+    @Override public void onPageFinished(WebView w,String url){
+        if(closed||!url.startsWith(BASE+"/index.html?")||port!=null)return;
+        WebMessagePort[] pair=w.createWebMessageChannel();
+        port=pair[0];
+        port.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+            @Override public void onMessage(WebMessagePort target,WebMessage message){
+                if(closed||epoch!=Link.epoch()||!Link.online())return;
+                try{
+                    String raw=message.getData();
+                    if(raw==null||raw.length()>17000)return;
+                    JSONObject data=new JSONObject(raw);
+                    int serial=data.getInt("serial");
+                    String op=data.getString("op");
+                    if(!Arrays.asList("models","send","stop","status").contains(op))return;
+                    if("send".equals(op)&&data.toString().getBytes(StandardCharsets.UTF_8).length>14900){
+                        respond(serial,args("error","消息过长，请分段发送"));return;
+                    }
+                    Link.call("box/agent",data,d->respond(serial,d==null?args("error","未收到回应，请检查电脑端版本或连接"):d));
+                }catch(Exception ignored){}
+            }
+        });
+        w.postWebMessage(new WebMessage("codex-control",new WebMessagePort[]{pair[1]}),Uri.parse(BASE));
+    }
+    private void respond(int serial,JSONObject result){
+        if(!closed&&epoch==Link.epoch()&&port!=null)
+            port.postMessage(new WebMessage(args("serial",serial,"value",result).toString()));
     }
     private static WebResourceResponse reply(String mime,byte[] bytes){
         return new WebResourceResponse(mime,"UTF-8",new ByteArrayInputStream(bytes));

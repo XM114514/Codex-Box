@@ -243,8 +243,35 @@ private class Surface(val a: Activity) {
         row(look,"隐藏邮箱",extra=hidden){hidden.toggle()}
         val other=group(page,"数据与隐私")
         row(other,"关于 Codex Box",versionName(),badge=true){about()}
-        if(a.prefs().getBoolean("developerMode",false))row(other,"开发者模式","已开启"){a.main("developerTools")}
+        if(a.prefs().getBoolean("developerMode",false))row(other,"开发者模式","已开启"){developer()}
         row(other,"清除本机账号",danger=true){a.main("askWipe")}
+    }
+    fun developer() = sheet("开发者模式"){dialog,p->
+        row(p,"GitHub Token",if(Updater.configured(a))"已配置" else "未设置"){
+            dialog.dismiss()
+            sheet("自定义 GitHub Token"){d,box->
+                box.append(text("仅用于 GitHub 更新，可选。公开下载无需令牌。",14,muted),12)
+                val entry=EditText(a).apply {
+                    inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    hint="GitHub 只读令牌";setTextColor(ink);setHintTextColor(muted)
+                    isSingleLine=true;isSaveEnabled=false
+                    if(Build.VERSION.SDK_INT>=26)importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO
+                }
+                box.append(entry,14)
+                fun store(value:String){
+                    if(Updater.token(a,value)){entry.text.clear();d.dismiss()}
+                    else entry.error="请检查令牌或系统密钥库"
+                }
+                box.append(button("保存",true){
+                    val value=entry.text.toString().trim()
+                    if(value.isEmpty())entry.error="请输入令牌" else store(value)
+                },14)
+                if(Updater.configured(a))box.append(button("清除令牌"){store("")},8)
+                box.append(button("取消"){d.dismiss()},8)
+            }
+        }
+        row(p,"调试选项"){dialog.dismiss();a.main("developerTools")}
+        p.append(button("取消"){dialog.dismiss()},12)
     }
     fun versionName() = a.packageManager.getPackageInfo(a.packageName,0).versionName ?: ""
     fun about() = sheet(""){d,p->
@@ -258,7 +285,7 @@ private class Surface(val a: Activity) {
         p.append(text("Codex Box",24,ink,true).apply {
             gravity=Gravity.CENTER
             tap { if(++taps==5){a.prefs().edit().putBoolean("developerMode",true).apply()
-                d.dismiss();a.main("render");a.main("developerTools")} }
+                d.dismiss();a.main("render");developer()} }
         },10)
         p.append(text("查看 Codex 额度与对话，远程控制电脑",14,muted).apply {gravity=Gravity.CENTER},6)
         val info=column()

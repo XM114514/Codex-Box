@@ -31,6 +31,8 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
             | "renew"
             | "unpair"
             | "auto-on"
+            | "agent-on"
+            | "agent-off"
             | "reading-on"
             | "reading-off"
             | "clipboard-on"
@@ -61,11 +63,15 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|_| "后台连接已断开".into())
 }
 
+#[tauri::command]
+fn github_token(value: String) -> Result<(), String> {
+    crate::update::save_token(value.trim()).map_err(|_| "无法保存令牌，请检查格式".to_owned())
+}
 /// The panel receives snapshots through inherited pipes only. No management HTTP port.
 pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .manage(Model::default())
-        .invoke_handler(tauri::generate_handler![status, control])
+        .invoke_handler(tauri::generate_handler![status, control, github_token])
         .setup(|app| {
             let handle = app.handle().clone();
             let win = app.get_webview_window("main").unwrap();

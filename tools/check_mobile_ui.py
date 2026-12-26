@@ -102,7 +102,11 @@ if __name__=='__main__':
         tap('Codex Box 图标')
         lookup('XM114514')
         lookup(os.environ['APK_VERSION'])
-        tap('关闭')
+        for _ in range(5):
+            tap('Codex Box')
+        tap('GitHub Token')
+        lookup('自定义 GitHub Token')
+        tap('取消')
         tap('遥控')
         lookup('扫码配置开机')
         # This device has no credentials and no LAN pairing. Exercise only its offline preview.

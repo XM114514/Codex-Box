@@ -80,6 +80,51 @@ with sync_playwright() as p:
     page.locator('#inbox').wait_for(timeout=10000)
     assert page.locator('#history').inner_text()==''
     print('Updated same item in place and closed a deleted thread')
+    state['rev']=0
+    page.evaluate("""()=>{
+        const pair=new MessageChannel()
+        let value={models:[{id:'alpha',name:'Alpha',default:true,levels:['low']},
+                           {id:'beta',name:'Beta',levels:['low','high']}],running:false}
+        pair.port2.onmessage=e=>{
+            let m=JSON.parse(e.data)
+            if(m.op==='send'){
+                window.sent=m
+                value={...value,nonce:m.nonce,id:'C2',running:true,stage:'agentMessage',draft:'正在整理'}
+            }
+            if(m.op==='stop'){
+                window.stopped=m
+                value={...value,nonce:m.nonce,running:false,stage:'interrupted'}
+            }
+            pair.port2.postMessage(JSON.stringify({serial:m.serial,value}))
+        }
+        window.postMessage('codex-control','*',[pair.port1])
+    }""")
+    page.locator('#create').click()
+    page.locator('#model').select_option('beta',timeout=6000)
+    page.locator('#effort').select_option('high')
+    assert page.locator('#policy').input_value()=='read-only'
+    page.locator('#policy').select_option('workspace-write')
+    page.locator('#work').select_option('B2')
+    page.locator('#input').fill('检查项目中的动画时长。')
+    page.locator('#send:enabled').wait_for()
+    page.wait_for_timeout(240)
+    page.screenshot(path=out/'compose.png')
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    page.locator('#send').click()
+    page.get_by_text('正在整理',exact=True).wait_for(timeout=5000)
+    assert page.evaluate("window.sent?.model==='beta' && window.sent?.project==='B2' && window.sent?.permission==='workspace-write' && window.sent?.effort==='high' && window.sent?.id===''")
+    assert page.locator('#model').input_value()=='beta'
+    assert page.locator('#policy').input_value()=='workspace-write'
+    assert page.locator('#effort').input_value()=='high'
+    page.get_by_label('停止生成').click()
+    page.get_by_text('已停止',exact=True).wait_for(timeout=5000)
+    assert page.evaluate("window.stopped?.id==='C2'")
+    page.locator('#back').click()
+    page.locator('#search').fill('')
+    page.locator('nav button[data-filter=cloud]').click()
+    page.locator('.row').first.click()
+    assert page.locator('#compose').is_hidden()
+    print('Typed channel, project, permission, model, effort, send, stream, stop and read-only cloud OK')
     assert not errors,errors
     print("reader OK: 3 rows, filters, pagination, math, diagrams, table, image, sanitization")
     b.close()

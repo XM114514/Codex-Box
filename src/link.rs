@@ -774,6 +774,7 @@ async fn serve(
     };
     let (id, mut cancel) = id;
     let library = Arc::new(Mutex::new(crate::library::Reader::default()));
+    let mut agent = crate::agent::Remote::default();
     let mut beats = interval(HEARTBEAT);
     beats.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut sent = None;
@@ -784,6 +785,7 @@ async fn serve(
             let out=tokio::select!{
                 _=cancel.changed()=>break,
                 _=beats.tick()=>{
+                    if !crate::settings::can_send() || !state.lock().unwrap().allowed {agent.clear();}
                     if pong.elapsed()>=IDLE {break}
                     seq+=1;
                     sent=Some(Instant::now());
@@ -802,7 +804,15 @@ async fn serve(
                     Some(Message::Close(_))=>{let _=timeout(HELLO,ws.flush()).await;break}
                     Some(Message::Text(data))=>{
                         let request=serde_json::from_str::<serde_json::Value>(&data).unwrap_or_default();
-                        let value=if request["method"]=="box/library" && !request["id"].is_null(){
+                        let value=if request["method"]=="box/agent" && !request["id"].is_null(){
+                            let s=state.lock().unwrap();
+                            let permitted=s.current==id && s.record.is_some() && s.allowed && crate::settings::can_send();
+                            let result=if permitted {agent.request(&request["params"])}else{
+                                agent.clear();
+                                serde_json::json!({"denied":true,"error":"请在电脑设置中开启允许控制、允许读取对话和允许操作 Codex 会话"})
+                            };
+                            serde_json::json!({"id":request["id"],"result":result})
+                        }else if request["method"]=="box/library" && !request["id"].is_null(){
                             let permit=||{let s=state.lock().unwrap();s.current==id && s.record.is_some() && s.allowed && crate::settings::can_read()};
                             let mut result=serde_json::json!({"error":"请在电脑设置中开启「允许控制」和「允许读取对话」"});
                             if permit(){

@@ -4,11 +4,23 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>对话</title><link rel="stylesheet" href="/reader.css"><script type="module" src="/reader.js"></script></head>
 <body>
-<header><button id="back" aria-label="返回">‹</button><strong id="title">对话</strong><button id="refresh" aria-label="刷新">↻</button></header>
+<header><button id="back" aria-label="返回">‹</button><strong id="title">对话</strong><button id="create" aria-label="新建会话"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M10 14l1-4 8-8 3 3-8 8-4 1z"/></svg></button><button id="refresh" aria-label="刷新">↻</button></header>
 <main id="inbox"><label class="search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg><input type="search" placeholder="搜索对话或项目" id="search"></label>
 <nav><button data-filter="all" class="on">全部</button><button data-filter="local">Codex</button><button data-filter="cloud">Chat</button><button data-filter="archive">归档</button></nav>
 <select id="projects" aria-label="筛选项目"><option value="">全部项目</option></select>
 <div id="notice" role="status"></div><section id="list"></section></main>
 <main hidden id="detail"><section id="history"></section><p id="state" role="status"></p><button id="bottom" aria-label="跳至最新">↓</button></main>
+<div id="compose" hidden>
+ <div id="composer">
+  <div id="statusLine" role="status"></div>
+  <div id="options">
+   <label id="rootLabel"><span>项目</span><select id="work" aria-label="选择项目"></select></label>
+   <label><span>模型</span><select id="model" aria-label="选择模型"></select></label>
+   <label><span>思考强度</span><select id="effort" aria-label="思考强度"></select></label>
+   <label><span>权限</span><select id="policy" aria-label="选择权限"><option value="read-only">只读</option><option value="workspace-write">项目内编辑</option></select></label>
+  </div>
+  <div class="sendline"><textarea id="input" rows="1" placeholder="给 Codex 发送消息…" aria-label="消息"></textarea><button id="send" aria-label="发送" disabled>↑</button></div>
+ </div>
+</div>
 <aside hidden id="viewer"><div><button id="dismiss">关闭</button><a id="download">保存到手机</a></div><section></section></aside>
 </body></html>

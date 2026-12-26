@@ -288,6 +288,7 @@ impl Cover {
                 return None;
             }
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            pin(hwnd);
             UpdateWindow(hwnd);
             Some(cover)
         }
@@ -305,6 +306,22 @@ fn report(byte: u8) -> bool {
     let mut out = std::io::stdout().lock();
     out.write_all(&[byte]).and_then(|_| out.flush()).is_ok()
 }
+// Reassert topmost without taking focus from the remotely controlled app.
+unsafe fn pin(hwnd: HWND) {
+    unsafe {
+        let w = GetSystemMetrics(SM_CXSCREEN);
+        let h = GetSystemMetrics(SM_CYSCREEN);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            w,
+            h,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+        );
+    }
+}
 fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
     let mut msg = MSG::default();
     let mut last = Instant::now();
@@ -319,6 +336,15 @@ fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
             }
             if IsWindow(cover.0) == 0 {
                 return;
+            }
+            if GetTopWindow(null_mut()) != cover.0
+                || IsWindowVisible(cover.0) == 0
+                || IsIconic(cover.0) != 0
+            {
+                if IsIconic(cover.0) != 0 {
+                    ShowWindow(cover.0, SW_SHOWNOACTIVATE);
+                }
+                pin(cover.0);
             }
         }
         if last.elapsed() >= EXPIRY {

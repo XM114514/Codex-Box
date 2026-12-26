@@ -138,7 +138,7 @@ pub fn run() -> Result<()> {
     }
     let bus = crate::core::start();
     let menu = Menu::new();
-    let info = MenuItem::new("Codex Box  ·  0.6.0", false, None);
+    let info = MenuItem::new("Codex Box  ·  0.7.0", false, None);
     let revoke = MenuItem::new("停止共享并撤销控制", false, None);
     let open = MenuItem::new("打开管理面板", true, None);
     let toggle = MenuItem::new("暂停连接", true, None);
@@ -289,7 +289,7 @@ pub fn run() -> Result<()> {
     let _ = bus.tx.send("quit".into());
     bus.thread.join().ok();
     if crate::update::RESTART.load(std::sync::atomic::Ordering::SeqCst) {
-        Command::new(std::env::current_exe()?).spawn()?;
+        crate::update::restart()?;
     }
     if let Some(mut c) = child {
         for _ in 0..20 {

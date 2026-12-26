@@ -87,7 +87,17 @@ fn file() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("CodexBox/keep-awake"))
 }
 static READ: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn agent(enable: bool) {
+    AGENT.store(enable && can_read(), std::sync::atomic::Ordering::Release);
+}
+pub fn can_send() -> bool {
+    can_read() && AGENT.load(std::sync::atomic::Ordering::Acquire)
+}
 pub fn reading(enabled: bool) {
+    if !enabled {
+        agent(false);
+    }
     READ.store(enabled, std::sync::atomic::Ordering::Release);
 }
 pub fn can_read() -> bool {
@@ -130,7 +140,7 @@ impl Power {
         self.failed = false;
     }
     pub fn snapshot(&self) -> Value {
-        json!({"reading":can_read(),"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
+        json!({"agent":can_send(),"reading":can_read(),"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
     }
 }
 fn apply(on: bool) -> bool {

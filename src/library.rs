@@ -186,6 +186,28 @@ impl Snapshot {
         Some(self.changes.last().map_or(0, |r| num(&r[0])))
     }
 }
+/// A phone can only select a local root already associated with an active user thread.
+pub fn workspace(id: &str) -> Result<PathBuf> {
+    if id.is_empty() {
+        let dir = PathBuf::from(std::env::var_os("USERPROFILE").context("本机用户目录不可用")?)
+            .join("Codex Box");
+        std::fs::create_dir_all(&dir)?;
+        return Ok(dir.canonicalize()?);
+    }
+    ensure!(valid(id), "会话编号无效");
+    let root = home().context("未找到 Codex 数据")?;
+    let rows = query(
+        root.join("state_5.sqlite"),
+        &format!(
+            "SELECT t.cwd,t.rollout_path FROM threads t WHERE {LOCAL} AND t.attached_thread_parent_id IS NULL AND t.archived=0 AND t.id='{id}'"
+        ),
+    )?;
+    let m = rows.first().context("只能操作本机未归档会话")?;
+    ensure!(session_file(&root, &m[1], false).is_some(), "记录已不存在");
+    let cwd = PathBuf::from(&m[0]);
+    ensure!(cwd.is_absolute() && cwd.is_dir(), "原项目目录不可用");
+    Ok(cwd.canonicalize()?)
+}
 fn list(root: &Path, off: u64) -> Result<Value> {
     let rows = query(
         root.join("state_5.sqlite"),

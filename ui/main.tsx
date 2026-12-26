@@ -11,11 +11,11 @@ import "./style.css"
 
 type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
 type Wake={ip?:string;mac?:string;magic?:boolean;armed?:boolean;shutdown?:boolean;ethernet?:boolean;error?:boolean;busy?:boolean}
-type Status={settings?:{reading:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
+type Status={settings?:{reading:boolean;agent?:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{progress?:number;configured?:boolean;label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
  fingerprint:string;connectionId:string;desktopAllowed:boolean;clipboard?:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
-type Popup="update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
+type Popup="dev"|"agent"|"update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
 function command(action:string){return invoke("control",{action})}
 function clock(n:number){return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,"0")).join(":")}
 function CopyButton({text}:{text:string}){
@@ -23,6 +23,27 @@ function CopyButton({text}:{text:string}){
  return <button title="复制" className="icon" onClick={async()=>{try{await navigator.clipboard.writeText(text);set(true);setTimeout(()=>set(false),1400)}catch{window.prompt("复制以下内容",text)}}}>{ok?<Check size={16}/>:<Copy size={15}/>}</button>
 }
 function App(){
+ const taps=React.useRef<number[]>([])
+ const [token,changeToken]=useState("")
+ const [tokenError,tokenStatus]=useState("")
+ function developer(){
+   const time=performance.now()
+   taps.current=[...taps.current.filter(x=>time-x<2300),time]
+   if(taps.current.length>=5){taps.current=[];changeToken("");tokenStatus("");popup("dev")}
+ }
+ function saveToken(value:string){
+   invoke("github_token",{value}).then(()=>{changeToken("");tokenStatus(value?"已保存到这台电脑":"已清除，使用公开下载");command("check-update")}).catch(()=>tokenStatus("保存失败，请检查令牌格式"))
+ }
+ function celebrate(btn:HTMLButtonElement){
+   const rect=btn.getBoundingClientRect()
+   for(let i=0;i<18;i++){
+     const item=document.createElement("span"),angle=i*Math.PI/9,r=50+Math.random()*120
+     item.textContent=["🎉","✨","🫧","💙","🌟","🥳"][i%6]
+     item.style.cssText='position:fixed;z-index:12;pointer-events:none;font-size:22px;left:'+(rect.left+6)+'px;top:'+(rect.top+3)+'px'
+     document.body.append(item)
+     item.animate([{transform:"scale(.35)"},{opacity:1,offset:.45},{transform:"translate("+Math.cos(angle)*r+"px,"+(Math.sin(angle)*r+60)+"px) rotate("+i*36+"deg)",opacity:0}],{duration:780+Math.random()*440,easing:"cubic-bezier(.1,.7,.3,1)"}).onfinish=()=>item.remove()
+   }
+ }
  const [settings,page]=useState(false)
  const [data,set]=useState<Status>()
  const [modal,popup]=useState<Popup>(null)
@@ -55,7 +76,7 @@ function App(){
  const desc=l.error||(!running?"开启后，手机可以在同一局域网内找到这台电脑。":paired?l.bound+"　·　"+(l.online?"已连接 "+clock(l.uptime)+"　·　"+(l.latency==null?"正在测量延迟":l.latency+" ms"):"恢复网络后可自动重连"):expired?"刷新口令后，在手机上重新连接。":"手机连接同一路由器的 Wi-Fi，电脑可以使用网线。")
  return <main>
   <header className="flex items-center">
-    <img width="33" src={logo}/><b className="brand">Codex Box</b><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.6.0 · 最新":"0.6.0 · 更新"}</button>
+    <button aria-label="应用图标" onClick={e=>celebrate(e.currentTarget)}><img width="33" src={logo}/></button><button className="brand" onClick={developer}>Codex Box</button><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.progress!=null?"下载 "+data.update.progress+"%":data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.7.0 · 最新":"0.7.0 · 更新"}</button>
     <div className="grow"/>
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
     <label className="flex items-center gap-2.5" title="开启后立即收起并释放界面。下次最小化或关闭也会释放，后台连接保持。">轻量模式<Switch.Root className="switch" checked={data.light} onCheckedChange={v=>command(v?"light-on":"light-off")} aria-label="轻量模式"><Switch.Thumb className="thumb"/></Switch.Root></label>
@@ -74,6 +95,8 @@ function App(){
       <Switch.Root aria-label="防止电脑休眠" className="switch" checked={!!prefs?.awake} onCheckedChange={v=>command(v?"sleep-on":"sleep-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许读取对话</b><p>仅限已授权手机，含本机全部项目和媒体。退出程序后关闭</p></div>
         <Switch.Root aria-label="允许读取对话" className="switch" checked={!!prefs?.reading} onCheckedChange={on=>command(on?"reading-on":"reading-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <div className="prefrow"><div><b>允许操作 Codex 会话</b><p>允许发送消息和编辑项目，关闭读取时一并关闭</p></div>
+      <Switch.Root aria-label="允许操作 Codex 会话" className="switch" checked={!!prefs?.agent} disabled={!prefs?.reading||!l.desktopAllowed} onCheckedChange={v=>v?popup("agent"):command("agent-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>同步剪贴板</b><p>{paired?"控制中双向同步文字，接收安卓图片":"配对后可同步电脑和安卓剪贴板"}</p></div>
       <Switch.Root aria-label="同步剪贴板" className="switch" disabled={!paired} checked={!!l.clipboard} onCheckedChange={v=>command(v?"clipboard-on":"clipboard-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许控制</b><p>{l.desktopAllowed?"允许已绑定的手机控制电脑":l.online?"开启前需确认授权范围":"请先连接已绑定的手机"}</p></div>
@@ -123,15 +146,25 @@ function App(){
   </div>
   <footer className="flex items-center"><LockKeyhole size={14}/><span className="truncate">{l.note||"仅限本地网络"}</span><div className="grow"/><button className="link" onClick={()=>popup("help")}>连接帮助 <ArrowRight size={14}/></button></footer></>}
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
-    <div className="row"><h2>{modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
-    {modal==="update"?<>
-      <h3>Codex Box 0.6.0</h3><p>{data.update?.label}</p>
-      <p>启动时自动检查GitHub Releases。使用本机 GitHub CLI 登录，更新后程序将重启，保留配对。</p>
+    <div className="row"><h2>{modal==="dev"?"开发者功能":modal==="agent"?"允许从手机操作 Codex？":modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
+    {modal==="dev"?<>
+       <h3>GitHub Token</h3>
+       <p>{data.update?.configured?"已保存令牌，可输入新令牌替换。":"公开更新无需令牌。"} 仅用于 GitHub 更新检查，保存在当前 Windows 账户。</p>
+       <input className="tokenInput" type="password" autoComplete="off" placeholder="粘贴只读令牌" maxLength={256} value={token} onChange={e=>changeToken(e.target.value)}/>
+       <p role="status">{tokenError}</p>
+       <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>saveToken("")}>清除</button><button className="btn primary" disabled={!token.trim()} onClick={()=>saveToken(token.trim())}>保存</button></div>
+    </>:modal==="agent"?<>
+       <p>已配对的手机可使用本机 Codex 账号与额度发起任务，选择只读或项目内编辑。请确认手机可信。退出程序后授权失效。</p>
+       <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command("agent-on");popup(null)}}>允许操作</button></div>
+    </>:modal==="update"?<>
+      <h3>Codex Box 0.7.0</h3><p>{data.update?.label}</p>
+      {data.update?.progress!=null&&<progress aria-label="更新进度" value={data.update.progress} max={100}/>}
+      <p>启动时自动检查 GitHub 正式版。校验后程序会重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>
       </>:modal==="qr"?<div className="zoom">{payload&&<QRCodeSVG value={payload} size={340} level="M" marginSize={4} fgColor="#101929"/>}<p>仅用自己的手机扫描 · {clock(l.seconds)} 后过期</p></div>:modal.startsWith("desktop-on ")?<>
       <p>信任手机 {l.bound} 后，它可以查看主屏幕、控制键鼠、开启防窥、转播系统声音、锁定及关闭电脑。重启和断线后仍然有效。可从这里或托盘撤销权限。</p>
       <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command(modal);popup(null)}}>信任并允许控制</button></div></>:modal==="help"?<>
-      <h3>手机搜不到电脑</h3><p>使用 Codex Box 1.10.2 安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
+      <h3>手机搜不到电脑</h3><p>使用最新安卓端。手机与电脑应在同一子网，避开访客 Wi-Fi。可扫码或手动输入下方地址，跳过搜索。</p>
       <div className="adapter mono select-text">{l.address||"请先开启服务"}{l.address&&<CopyButton text={l.address}/>}</div>
       <h3>输入地址后仍无法连接</h3><p>检查路由器的设备隔离和 Windows 防火墙。查看上方地址末尾的端口（48521 或 48522），连接使用 TCP，搜索使用同端口 UDP。只在可信局域网放行本应用。</p>
       <h3>连接口令和指纹</h3><p>扫码会自动校验证书。手动连接请输入 8 位口令，确认四组指纹一致。请勿分享配对二维码。</p>

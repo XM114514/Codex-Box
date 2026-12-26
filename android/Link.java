@@ -216,7 +216,9 @@ public final class Link implements X509TrustManager {
     }
     static int epoch(){return connectionEpoch;}
     static void call(String method,JSONObject params,java.util.function.Consumer<JSONObject> receive){
-        Object server=live.get();
+        callOn(live.get(),method,params,receive);
+    }
+    static void callOn(Object server,String method,JSONObject params,java.util.function.Consumer<JSONObject> receive){
         final int generation=connectionEpoch;
         try{
             Class<?> callback=Class.forName("kotlin.jvm.functions.Function2");

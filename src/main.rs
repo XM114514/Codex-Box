@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod adapters;
+mod agent;
 mod audio;
 mod clipboard;
 mod codex;
@@ -33,6 +34,7 @@ fn main() {
                 windows_sys::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
             );
         }
+        update::cleanup();
         if let Err(e) = tray::run() {
             tray::alert(&e.to_string())
         }

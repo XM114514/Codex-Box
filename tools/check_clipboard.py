@@ -7,6 +7,8 @@ import subprocess
 sources = {
 "android/view/View": """
 public class View {
+    public android.app.Activity owner;
+    public android.content.Context getContext(){return owner;}
     public boolean focus=true,attached=true;
     public boolean isShown(){return attached;}
     public boolean hasWindowFocus(){return focus;}
@@ -23,8 +25,9 @@ public class View {
     public boolean removeCallbacks(Runnable r){if(next==r)next=null;return true;}
 }
 """,
+"android/content/Context":"public class Context {}",
 "android/app/Activity": """
-public class Activity {
+public class Activity extends android.content.Context {
     public android.content.ContentResolver getContentResolver(){return new android.content.ContentResolver();}
     public final android.content.ClipboardManager board=new android.content.ClipboardManager();
     public <T>T getSystemService(Class<T> kind){return kind.cast(board);}
@@ -118,7 +121,11 @@ import android.content.*;
 import org.json.JSONObject;
 class Link {
     static int epoch(){return 1;}
-    static boolean online(){return true;}
+    static boolean online(){return false;}
+    public boolean getReady(){return true;}
+    static void callOn(Object server,String method,JSONObject params,java.util.function.Consumer<JSONObject> callback){
+        assert server instanceof Link;call(method,params,callback);
+    }
     static JSONObject received,reply;
     static void call(String method,JSONObject params,java.util.function.Consumer<JSONObject> callback){
         assert method.equals("box/clipboard");received=params;callback.accept(reply);
@@ -141,7 +148,7 @@ public class ClipTest {
             assert java.util.Arrays.equals(pixels.readAllBytes(),new byte[]{0,0,-1,0,-1,0,0,0});
         }
         System.out.println("Phone image orientation, BGR, compression and padding OK");
-        ClipboardSync.start(a,v);
+        v.owner=a;ClipboardSync.start(a,v);ClipboardSync.resumed(v,new Link());
         Link.reply=new JSONObject().put("enabled",false);
         v.next.run();assert b.reads==0&&b.listener==null;
         Link.reply=new JSONObject().put("session","1");
@@ -166,8 +173,15 @@ public class ClipTest {
         Link.reply=new JSONObject().put("session","1");
         v.next.run();assert Link.received.getString("put").equals("YmFja2dyb3VuZA==");
         v.next.run();assert !Link.received.has("put");
-        ClipboardSync.manual(a,true);v.next.run();assert Link.received.getBoolean("pull");
-        ClipboardSync.manual(a,false);v.next.run();assert Link.received.has("put");
+        ClipboardSync.manual(a,v,true);v.next.run();assert Link.received.getBoolean("pull");
+        ClipboardSync.manual(a,v,false);v.next.run();assert Link.received.has("put");
+        v.listener.onViewDetachedFromWindow(v);
+        assert v.next==null&&b.listener==null;
+        v.focus=false;
+        ClipboardSync.resumed(v,new Link());
+        ClipboardSync.manual(a,v,true);
+        v.next.run();assert b.listener==null;
+        v.focus=true;v.next.run();v.next.run();assert Link.received.getBoolean("pull");
         v.listener.onViewDetachedFromWindow(v);
         assert v.next==null&&b.listener==null;
         System.out.println("Foreground, two-way sync, no echo, sensitive flag, focus loss and detach OK");
@@ -175,7 +189,7 @@ public class ClipTest {
 }
 """
 }
-cp = os.pathsep.join(['.work/android/java1140','.work/deps/json-test.jar'])
+cp = os.pathsep.join(['.work/android/java1150','.work/deps/json-test.jar'])
 with TemporaryDirectory(dir='.work') as folder:
     files=[]
     for name,src in sources.items():

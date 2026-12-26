@@ -13,28 +13,58 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
     private final Activity activity;
     private final View desktop;
     private final ClipboardManager board;
+    private Object link;
     private int epoch,serial,revision;
+    private boolean ready(){
+        if(link==null)return Link.online();
+        try{return (Boolean)link.getClass().getMethod("getReady").invoke(link);}
+        catch(Exception e){return false;}
+    }
     private String session="",pending,echo,incoming;
     private long stamp=System.currentTimeMillis();
     private boolean closed,decoding,subscribed,needsCheck;
     private ClipImage photo;
     private int manual;
+    private long requestedAt;
     private static final int CHUNK=9216;
     private ClipboardSync(Activity a,View v){
         activity=a;desktop=v;epoch=Link.epoch();board=a.getSystemService(ClipboardManager.class);
+        try{
+            java.lang.reflect.Field f=Class.forName("cn.elaina.codexbox.ConsoleActivity").getDeclaredField("link");
+            f.setAccessible(true);link=f.get(a);
+        }catch(Exception ignored){}
     }
     public static void start(Activity a,View v){
         if(v==null)return;
+        ClipboardSync prev=current.get();
+        if(prev!=null&&!prev.closed){
+            if(prev.desktop==v)return;
+            prev.onViewDetachedFromWindow(prev.desktop);
+        }
         ClipboardSync sync=new ClipboardSync(a,v);
         if(sync.board==null)return;
         current=new java.lang.ref.WeakReference<>(sync);
         v.addOnAttachStateChangeListener(sync);
         v.post(sync);
     }
-    static void manual(Activity a,boolean pull){
+    // A rotation or a resumed stream can detach a pane without closing its control session.
+    public static void resumed(View pane,Object server){
+        Object context=pane.getContext();
+        if(context instanceof Activity)start((Activity)context,pane);
         ClipboardSync c=current.get();
-        if(c==null||c.closed||c.activity!=a||!Link.online()){Remote.show(a,"请先连接电脑并进入控制");return;}
+        if(c==null||c.desktop!=pane||c.closed)return;
+        c.link=server;
+        c.needsCheck=true;
+    }
+    static void manual(Activity a,Object pane,boolean pull){
+        if(!(pane instanceof View)){Remote.show(a,"无法取得控制画面");return;}
+        View view=(View)pane;
+        start(a,view);
+        ClipboardSync c=current.get();
+        if(c==null||c.closed||c.desktop!=view){Remote.show(a,"无法访问系统剪贴板");return;}
         c.manual=pull?2:1;
+        c.requestedAt=System.nanoTime();
+        // The sheet still owns window focus. Resume the exchange after its dismissal.
     }
     private boolean focused(){
         return !closed&&!activity.isDestroyed()&&!activity.isFinishing()&&desktop.isShown()&&desktop.hasWindowFocus();
@@ -53,7 +83,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         closed=true;serial++;reset();v.removeCallbacks(this);v.removeOnAttachStateChangeListener(this);
     }
     @Override public void onPrimaryClipChanged(){
-        if(focused()&&!session.isEmpty()&&epoch==Link.epoch()&&Link.online())capture(false,true);
+        if(focused()&&!session.isEmpty()&&epoch==Link.epoch()&&ready())capture(false,true);
     }
     private boolean capture(boolean force,boolean event){
         try{
@@ -107,10 +137,14 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
     private void again(long delay){if(!closed)desktop.postDelayed(this,delay);}
     @Override public void run(){
         if(closed)return;
-        if(epoch!=Link.epoch()||!Link.online()){
-            reset();epoch=Link.epoch();again(750);return;
+        if(manual!=0&&System.nanoTime()-requestedAt>10000000000L){
+            manual=0;Remote.show(activity,"同步等待超时，请检查电脑同步开关与串流状态");
         }
-        if(!focused()){listen(false);needsCheck=true;again(350);return;}
+        if(epoch!=Link.epoch()||!ready()){
+            if(!session.isEmpty()||epoch!=Link.epoch()){reset();manual=0;}
+            epoch=Link.epoch();again(500);return;
+        }
+        if(!focused()){listen(false);needsCheck=true;again(250);return;}
         final int action=manual;
         if(!session.isEmpty()){
             try{
@@ -143,18 +177,27 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
             if(serial==request){++serial;if(action!=0)Remote.show(activity,"电脑未响应，请检查连接");again(750);}
         };
         desktop.postDelayed(timeout,5000);
-        Link.call("box/clipboard",params,result->{
+        java.util.function.Consumer<JSONObject> callback=result->{
             if(request!=serial)return;
             ++serial;desktop.removeCallbacks(timeout);
             boolean fast=false;
             try{
                 String key=result==null?"":result.optString("session","");
                 if(key.isEmpty()){
+                    if(result!=null&&result.optBoolean("paused",false)){
+                        if(action!=0)manual=action;
+                        again(400);return;
+                    }
                     if(manual!=0||action!=0)Remote.show(activity,"请在电脑设置中开启同步剪贴板并保持控制连接");
                     manual=0;
                     if(result!=null&&result.optBoolean("enabled",true)==false && focused())reset();
                 }else if(!session.equals(key)){
-                    if(!session.isEmpty())reset();
+                    if(!session.isEmpty()){
+                        long previous=stamp;
+                        reset();
+                        stamp=previous;
+                    }
+                    if(action!=0)manual=action;
                     session=key;
                     if(focused())listen(true);
                     fast=true;
@@ -178,7 +221,10 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
                     }else if(action==2)Remote.show(activity,"电脑剪贴板中没有可同步的文字");
                 }
             }catch(Exception ignored){if(action!=0)Remote.show(activity,"请重新同步剪贴板");}
-            again(fast?5:session.isEmpty()?800:380);
-        });
+            if(result!=null&&result.optBoolean("busy",false)&&action!=0)manual=action;
+            again(fast?5:session.isEmpty()?700:260);
+        };
+        if(link==null)Link.call("box/clipboard",params,callback);
+        else Link.callOn(link,"box/clipboard",params,callback);
     }
 }

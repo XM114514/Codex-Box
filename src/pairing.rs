@@ -20,7 +20,7 @@ pub struct Pair {
     #[serde(default)]
     pub clipboard: bool,
 }
-fn protect(bytes: &[u8], seal: bool) -> Result<Vec<u8>> {
+pub(crate) fn protect(bytes: &[u8], seal: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into()?,
         pbData: bytes.as_ptr().cast_mut(),

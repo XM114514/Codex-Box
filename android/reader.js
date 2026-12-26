@@ -40,7 +40,7 @@ function draw(){
  if(!matching.length)list.append(el('p','没有符合条件的对话','meta'))
 }
 async function load(){
- const serial=++seq;clearTimeout(interval);rows=[];opened=null
+ detachComposer();const serial=++seq;clearTimeout(interval);rows=[];opened=null
  $('title').textContent='对话';$('detail').hidden=true;$('inbox').hidden=false;$('history').replaceChildren()
  $('notice').textContent='正在同步电脑…';$('list').replaceChildren()
  const project=$('projects').value
@@ -185,11 +185,18 @@ function append(v){
  root.append(e)
 }
 async function openThread(row){
- const serial=++seq;opened=row;clearTimeout(interval);lazy.disconnect()
+ detachComposer();const serial=++seq;opened=row;clearTimeout(interval);lazy.disconnect()
  $('inbox').hidden=true;$('detail').hidden=false;$('title').textContent=row.title||'对话'
  const history=$('history')
  history.replaceChildren();$('state').textContent='正在读取…';scrollTo(0,0)
  latest=0;lastSettings={};seen.clear();turn=''
+ $('bottom').hidden=!!row.fresh
+ if(!row.cloud&&!row.archived)compose(row,serial)
+ if(row.fresh){
+  $('state').textContent=''
+  history.append(el('div','想让 Codex 做什么？','greeting'),el('p','选择电脑上的项目，发送第一条消息后创建会话。','meta'))
+  return
+ }
  const markers=[]
  let retry=0,modern=false,fromLog=false
  function rewind(at){
@@ -207,6 +214,7 @@ async function openThread(row){
   do{
    const d=await api(row.cloud?'thread':'open',row.id,latest)
    if(serial!==seq)return
+   if(d.removed&&row.waitUntil>Date.now())throw Error('等待电脑保存新会话')
    if(d.removed){$('dismiss').click();load();return}
    modern=modern||d.live===true
    fromLog=fromLog||d.fallback===true
@@ -258,5 +266,143 @@ $('refresh').onclick=()=>opened?openThread(opened):load()
 $('search').oninput=draw;$('projects').onchange=draw
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
  filter=b.dataset.filter;document.querySelector('nav .on').classList.remove('on');b.classList.add('on');$('projects').value='';draw()
+}
+
+let channel,serialNumber=0,composerClock
+const pending=new Map(),drafts=new Map(),selections=new Map()
+window.addEventListener('message',e=>{
+ if(e.data!=='codex-control'||!e.ports?.length||channel)return
+ channel=e.ports[0]
+ channel.onmessage=event=>{
+  const {serial,value}=JSON.parse(event.data)
+  pending.get(serial)?.(value)
+ }
+})
+function ask(params){
+ const serial=++serialNumber
+ return new Promise((resolve,reject)=>{
+  if(!channel){reject(Error('等待连接电脑'));return}
+  const timer=setTimeout(()=>{pending.delete(serial);reject(Error('连接超时，发送前请先确认会话状态'))},9500)
+  pending.set(serial,d=>{pending.delete(serial);clearTimeout(timer);resolve(d)})
+  channel.postMessage(JSON.stringify({...params,serial}))
+ })
+}
+function detachComposer(){
+ clearTimeout(composerClock);document.querySelectorAll('.liveText').forEach(e=>e.remove())
+ if(opened&&!$('compose').hidden)drafts.set(opened.id,$('input').value)
+ $('compose').hidden=true
+ $('create').hidden=false
+ $('send').onclick=null
+ $('detail').style.paddingBottom=''
+}
+$('create').onclick=()=>openThread({id:'',title:'新建会话',fresh:true})
+new ResizeObserver(()=>{
+ const height=$('compose').offsetHeight
+ $('detail').style.paddingBottom=height+64+'px'
+ $('bottom').style.bottom=height+12+'px'
+}).observe($('compose'))
+function compose(row,serial){
+ const send=$('send'),input=$('input'),models=$('model'),level=$('effort'),notice=$('statusLine'),work=$('work')
+ const policy=$('policy')
+ let list=[],running=false,ready=false,submitting=false,nonce='',sent='',finished=false,occupied=false
+ const saved=selections.get(row.id)
+ const follow=el('div',null,'liveText')
+ $('state').before(follow)
+ document.querySelectorAll('.liveText').forEach(e=>{if(e!==follow)e.remove()})
+ $('create').hidden=true;$('compose').hidden=false
+ work.replaceChildren(new Option('新工作目录',''))
+ const projects=new Set()
+ for(const r of rows){
+  if(!r.project||r.cloud||r.archived||projects.has(r.project))continue
+  projects.add(r.project);work.add(new Option(r.project,r.id))
+  if(r.project===$('projects').value)work.value=r.id
+ }
+ $('rootLabel').hidden=!row.fresh
+ policy.value=saved?.permission||'read-only';input.value=drafts.get(row.id)||''
+ models.replaceChildren(new Option('读取中…',''));level.replaceChildren(new Option('默认',''))
+ notice.textContent='正在连接本机 Codex…'
+ function choices(){
+  const m=list.find(x=>x.id===models.value)
+  level.replaceChildren(...(m?.levels||[]).map(v=>new Option(({none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'极高'})[v]||v,v)))
+  if(!level.length)level.add(new Option('默认',''))
+  if(m?.levels.includes(m.effort))level.value=m.effort
+ }
+ function remember(){
+  selections.set(row.id,{model:models.value,effort:level.value,permission:policy.value})
+ }
+ models.onchange=()=>{choices();remember()}
+ policy.onchange=level.onchange=remember
+ function paint(){
+  send.disabled=occupied||!ready||submitting||(!running&&!input.value.trim())
+  send.textContent=running?'■':'↑';send.setAttribute('aria-label',running?'停止生成':'发送')
+  for(const v of [work,models,level,policy])v.disabled=running||submitting||!ready
+  input.readOnly=submitting
+  input.style.height='auto';input.style.height=Math.min(116,input.scrollHeight)+'px'
+ }
+ input.oninput=paint
+ input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&!running){e.preventDefault();send.click()}}
+ paint()
+ function show(d){
+  if(d.reset){ready=false;list=[];notice.textContent='重新连接中…';paint();return}
+  if(d.models?.length&&!list.length){
+   list=d.models
+   models.replaceChildren(...list.map(m=>new Option(m.name||m.id,m.id)))
+   const def=list.find(m=>m.default)
+   if(def)models.value=def.id
+   if(saved&&list.some(m=>m.id===saved.model))models.value=saved.model
+   choices()
+   if(saved?.model===models.value&&[...level.options].some(v=>v.value===saved.effort))level.value=saved.effort
+  }
+  if(d.denied||d.error&&!d.models){notice.textContent=d.error;ready=false;submitting=false;paint();return}
+  ready=list.length>0&&!d.loading
+  if(nonce&&d.nonce===nonce&&!d.busy){
+   submitting=false;nonce=''
+   if(sent&&!d.error&&d.id){
+    const title=sent.slice(0,38)
+    input.value='';drafts.delete(row.id);sent=''
+    if(row.fresh){
+     remember();selections.set(d.id,selections.get(''));selections.delete('')
+     openThread({id:d.id,title,waitUntil:Date.now()+30000});return
+    }
+   }
+  }
+  const mine=d.id===row.id
+  occupied=!mine&&d.running
+  if(running&&!d.running&&mine)finished=true
+  running=mine&&d.running
+  const stage=({commandExecution:'正在执行命令',fileChange:'正在编辑文件',webSearch:'正在搜索',agentMessage:'正在回复',reasoning:'正在思考'})[d.stage]||'正在处理'
+  notice.textContent=d.error||d.notice||(d.loading?'正在读取模型…':d.busy?'等待电脑确认…':running?stage:d.running?'其他会话正在运行':finished?(d.stage==='interrupted'?'已停止':'生成完成'):'')
+  const atEnd=innerHeight+scrollY>=document.body.scrollHeight-100
+  follow.textContent=running?d.draft||'':''
+  if(atEnd&&running)scrollTo(0,document.body.scrollHeight)
+  paint()
+  if(!ready&&d.denied)selections.clear()
+ }
+ async function tick(){
+  if(serial!==seq)return
+  try{
+   if(!document.hidden&&channel){
+    const d=await ask({op:list.length?'status':'models'})
+    if(serial!==seq)return
+    show(d)
+   }
+  }catch(e){if(serial===seq)notice.textContent=e.message}
+  if(serial===seq)composerClock=setTimeout(tick,submitting||running||!channel?520:2300)
+ }
+ send.onclick=async()=>{
+  if(send.disabled||serial!==seq)return
+  const text=input.value.trim()
+  if(!running&&new TextEncoder().encode(text).length>12000){notice.textContent='消息过长，请分段发送';return}
+  submitting=true;paint()
+  sent=running?'':text;nonce=Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('')
+  const params=running?{op:'stop',id:row.id,nonce}:{op:'send',id:row.id,project:work.value,text,permission:policy.value,effort:level.value,model:models.value,nonce}
+  try{
+   const d=await ask(params)
+   if(serial!==seq)return
+   if(d.error){submitting=false;nonce='';notice.textContent=d.error;paint();return}
+   show(d)
+  }catch(e){if(serial===seq){notice.textContent=e.message;submitting=false;paint()}}
+ }
+ tick()
 }
 load()

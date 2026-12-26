@@ -102,6 +102,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 enabled = service.is_none();
                 restart = true
             }
+            "agent-on" | "agent-off" => crate::settings::agent(action == "agent-on"),
             "reading-on" | "reading-off" => crate::settings::reading(action == "reading-on"),
             "auto-on" | "auto-off" => crate::settings::startup(&action),
             "sleep-on" | "sleep-off" => power.set(action == "sleep-on"),
