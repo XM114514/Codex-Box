@@ -48,7 +48,7 @@ jobs:
           printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-34\n' "$avd" > "$ANDROID_AVD_HOME/smoke.ini"
           emulator -list-avds | grep -Fx smoke
           adb start-server
-          nohup emulator -avd smoke -memory 3072 -cores 2 -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader > "$RUNNER_TEMP/boot.log" 2>&1 < /dev/null &
+          nohup emulator -avd smoke -memory 3072 -cores 2 -no-window -no-audio -no-snapshot -no-boot-anim -gpu off -feature -Vulkan > "$RUNNER_TEMP/boot.log" 2>&1 < /dev/null &
           pid=$!
           sleep 5
           kill -0 "$pid" || { tail -20 "$RUNNER_TEMP/boot.log"; exit 1; }
@@ -68,3 +68,9 @@ jobs:
           python -m venv "$RUNNER_TEMP/ui-check"
           "$RUNNER_TEMP/ui-check/bin/pip" -q install uiautomator2==3.15.4
           "$RUNNER_TEMP/ui-check/bin/python" tools/check_mobile_ui.py
+      - name: Diagnose interrupted emulator
+        if: failure()
+        run: |
+          adb devices || true
+          df -h "$RUNNER_TEMP"
+          tail -35 "$RUNNER_TEMP/boot.log" || true
