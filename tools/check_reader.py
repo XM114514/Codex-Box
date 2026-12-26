@@ -1,7 +1,10 @@
 """Exercise the packaged offline reader with synthetic records, without accessing a user account."""
 from pathlib import Path
 from urllib.parse import urlparse,parse_qs
-import json
+import shutil,subprocess
+video=b""
+if shutil.which("ffmpeg"):
+    video=subprocess.check_output(["ffmpeg","-v","error","-f","lavfi","-i","color=c=navy:s=160x120:r=12:d=2","-an","-c:v","libvpx","-f","webm","pipe:1"])
 from playwright.sync_api import sync_playwright
 root=Path('.work/android/base/assets/reader')
 out=Path('output/playwright')
@@ -19,8 +22,14 @@ def serve(route):
         elif args['offset'][0]=='0':
             data=dict(items=[dict(turn='a',key=1,kind='userMessage',settings=dict(model='Astra',effort='high'),duration=84000,text='帮我核对远控连接和音频传输。'),dict(turn='a',key=2,kind='commandExecution',label='cargo test --release',text='Tests passed',exit=0),dict(turn='a',key=3,kind='fileChange',changes=[dict(path='src/audio.rs',diff='+sample\n-a')])],next=4,more=True)
         else:
-            data=dict(items=[dict(turn='a',key=4,kind='agentMessage',text='### 连接测试\n\n|项目|状态|\n|---|---|\n|音频|正常|\n\n采样率 $f_s=48000$ Hz。\n\n```mermaid\nflowchart LR\nA[电脑] --> B[手机]\n```\n\n<img src=x onerror=alert(1)>',media=[dict(mime='image/png',size=38000,id='pic')])],next=5,more=False)
+            data=dict(items=[dict(turn='a',key=4,kind='agentMessage',text='### 连接测试\n\n|项目|状态|\n|---|---|\n|音频|正常|\n\n采样率 $f_s=48000$ Hz。\n\n```mermaid\nflowchart LR\nA[电脑] --> B[手机]\n```\n\n<img src=x onerror=alert(1)>',media=[dict(mime='image/png',size=38000,id='pic'),dict(mime='video/webm',size=len(video),id='clip')])],next=5,more=False)
         route.fulfill(json=data)
+    elif u.path=='/media/clip':
+        header=route.request.headers.get("range","bytes=0-")
+        left,right=header.split("=")[1].split("-")
+        start=int(left or 0);end=min(int(right or len(video)-1),len(video)-1)
+        route.fulfill(body=video[start:end+1],status=206,content_type="video/webm",headers={
+            "accept-ranges":"bytes","content-range":f"bytes {start}-{end}/{len(video)}"})
     elif u.path=='/media/pic': route.fulfill(path='icons/icon.png',content_type='image/png')
     else:
         file=root/u.path[1:]
@@ -44,9 +53,20 @@ with sync_playwright() as p:
     assert page.locator('.katex').count() and page.locator('table').count()==1
     assert page.locator('article img').count()==0
     page.screenshot(path=out/'thread.png')
-    page.locator('.media').click()
+    page.locator('.media').first.click()
     page.locator("#viewer img").wait_for()
     assert page.locator("#viewer img").evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+    assert page.locator('#download').get_attribute('href')=='/save/pic'
+    page.locator('#dismiss').click()
+    if video:
+        page.locator('.media').last.click()
+        page.locator('#viewer video').wait_for()
+        assert page.locator('#viewer video').evaluate("""async el=>{
+            await el.play();el.pause()
+            return new Promise(ok=>{el.onseeked=()=>ok(el.currentTime>=0.45);el.currentTime=0.5;setTimeout(()=>ok(false),6000)})
+        }""")
+        assert page.locator('#download').get_attribute('href')=='/save/clip'
+        print('Video playback, seek and save targets OK')
     assert not errors,errors
     print("reader OK: 3 rows, filters, pagination, math, diagrams, table, image, sanitization")
     b.close()

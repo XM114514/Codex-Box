@@ -86,7 +86,7 @@
 
 - 运行中的 Codex 可用 `cargo test --release --locked live_route_wss -- --ignored --nocapture` 验证配对后的状态字段。该测试仅在回环地址交换数据，只输出身份类型、渠道分类及邮箱是否存在。需要隔离时为测试进程指定临时 CODEX_HOME。
 
-- 在 Android 构建前先运行 npm ci 安装离线渲染依赖。构建后可用 python tools/check_reader.py 测试合成会话，用 tools/check_pairing.py 的 --check-library 选项测试隔离索引和授权。构建 APK 后运行 `python tools/check_binding.py`，测试直接加载本次 APK 的 Java 编译产物，用内存中的偏好、密钥库替身和模拟服务器验证取消、旧回调、重开与恢复。需要下述 org.json 测试依赖。测试不读取手机或真实配对数据。
+- 在 Android 构建前先运行 npm ci 安装离线渲染依赖。构建后可用 python tools/check_reader.py 测试合成会话，检测到 FFmpeg 时还会验证无声 WebM 播放与跳转。用 tools/check_pairing.py 的 --check-library 选项测试隔离索引和授权。构建 APK 后运行 `python tools/check_binding.py`，测试直接加载本次 APK 的 Java 编译产物，用内存中的偏好、密钥库替身和模拟服务器验证取消、旧回调、重开与恢复。需要下述 org.json 测试依赖。测试不读取手机或真实配对数据。
 - 如当前使用已开启唤醒功能的有线网卡，可给 `tools/check_pairing.py` 追加 `--check-wake`，检查 PC 程序的只读检测、状态与二维码显示。此选项不发送唤醒包。
 
 - 运行 `cargo test --release --locked loopback_1080p -- --ignored --nocapture` 进行可复现的 1080p 本机吞吐测试。使用内存测试图和本机 WSS 连接，校验图像尺寸，输出 120 帧的平均帧率和 JPEG 负载速率。测试不访问桌面、手机或真实配对文件。
