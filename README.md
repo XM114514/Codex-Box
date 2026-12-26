@@ -68,6 +68,8 @@
 
 ## 开发与验证
 
+- 运行中的 Codex 可用 `cargo test --release --locked live_route_wss -- --ignored --nocapture` 验证配对后的状态字段。该测试仅在回环地址交换数据，只输出身份类型、渠道分类及邮箱是否存在。需要隔离时为测试进程指定临时 CODEX_HOME。
+
 - 构建 APK 后运行 `python tools/check_binding.py`，测试直接加载本次 APK 的 Java 编译产物，用内存中的偏好、密钥库替身和模拟服务器验证取消、旧回调、重开与恢复。需要下述 org.json 测试依赖。测试不读取手机或真实配对数据。
 - 如当前使用已开启唤醒功能的有线网卡，可给 `tools/check_pairing.py` 追加 `--check-wake`，检查 PC 程序的只读检测、状态与二维码显示。此选项不发送唤醒包。
 

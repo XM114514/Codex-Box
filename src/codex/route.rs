@@ -297,4 +297,14 @@ mod tests {
         assert_eq!(classify(config, relay, |_, _| Listener::Missing), "offline");
         assert_eq!(classify(config, relay, |_, _| Listener::Other), "local");
     }
+
+    #[test]
+    fn observe_local_listener() {
+        let local = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = local.local_addr().unwrap().port();
+        let cfg = format!("openai_base_url='http://127.0.0.1:{port}/v1'");
+        assert_eq!(detect(&cfg, false), "local");
+        drop(local);
+        assert_eq!(detect(&cfg, false), "offline");
+    }
 }

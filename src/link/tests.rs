@@ -287,3 +287,51 @@ async fn loopback_1080p() -> Result<()> {
     server.shutdown().await;
     Ok(())
 }
+
+/// A real loopback TLS session. Only prints classifications, never account contents.
+#[tokio::test]
+#[ignore = "Requires Codex to be running and an explicitly selected local or fixture profile"]
+async fn live_route_wss() -> Result<()> {
+    let mut net = crate::adapters::sample();
+    net.ip = Ipv4Addr::LOCALHOST;
+    let server = Service::start(net, 0).await?;
+    let mut phone = connect(&server, &server.snapshot().code).await?;
+    init(&mut phone).await?;
+    for request_details in [false, true] {
+        let req =
+            serde_json::json!({"id":9,"method":"box/status","params":{"identity":request_details}});
+        phone.send(Message::text(req.to_string())).await?;
+        let reply = timeout(Duration::from_secs(5), phone.next())
+            .await?
+            .unwrap()?;
+        let parsed: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
+        let result = &parsed["result"];
+        assert!(result["codexRunning"] == true);
+        if !request_details {
+            assert!(result.as_object().unwrap().len() == 1);
+            continue;
+        }
+        assert!(
+            result
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| matches!(k.as_str(), "codexRunning" | "login" | "email" | "route"))
+        );
+        assert!(result["route"].is_string() && result["login"].is_string());
+        if let Ok(expected) = std::env::var("BOX_EXPECT_ROUTE") {
+            assert!(
+                result["route"] == expected
+                    && result["login"] == "chatgpt"
+                    && result["email"].is_string()
+            );
+        }
+        println!(
+            "WSS login {} · route {} · email available {}",
+            result["login"],
+            result["route"],
+            result["email"].is_string()
+        );
+    }
+    Ok(())
+}
