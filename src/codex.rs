@@ -77,69 +77,71 @@ fn read_small(path: PathBuf) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-fn provider(config: &str) -> Option<bool> {
-    let config: toml::Table = toml::from_str(config).ok()?;
-    let profile = config
-        .get("profile")
-        .and_then(|p| p.as_str())
-        .and_then(|p| config.get("profiles")?.get(p));
-    let key = profile
-        .and_then(|v| v.get("model_provider"))
-        .or_else(|| config.get("model_provider"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("openai");
-    Some(
-        key != "openai"
-            || config
-                .get("openai_base_url")
-                .and_then(|v| v.as_str())
-                .is_some_and(|url| !url.starts_with("https://api.openai.com/")),
-    )
-}
+mod route;
 fn email(id: &str) -> Option<String> {
     // Display hint from the local account, never used for authorization.
     let payload = URL_SAFE_NO_PAD.decode(id.split('.').nth(1)?).ok()?;
     let value: Value = serde_json::from_slice(&payload).ok()?;
-    let address = value["email"].as_str()?;
+    let address = value["email"].as_str().or_else(|| {
+        value
+            .get("https://api.openai.com/profile")?
+            .get("email")?
+            .as_str()
+    })?;
     (address.contains('@') && address.len() <= 254 && !address.chars().any(char::is_control))
         .then(|| address.to_owned())
 }
-fn identity(config: &str, auth: &Value) -> (&'static str, Option<String>) {
-    match provider(config) {
-        Some(true) => return ("custom", None),
-        None => return ("unknown", None),
-        _ => {}
-    }
-    let mode = auth["auth_mode"].as_str().unwrap_or("");
-    if mode.eq_ignore_ascii_case("apikey")
-        || mode == "api_key"
+fn identity(auth: &Value) -> (&'static str, Option<String>) {
+    let mode = auth["auth_mode"]
+        .as_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let id = auth
+        .pointer("/tokens/id_token")
+        .and_then(Value::as_str)
+        .filter(|v| !v.trim().is_empty());
+    let api = matches!(mode.as_str(), "apikey" | "api_key")
         || (mode.is_empty()
             && auth["OPENAI_API_KEY"]
                 .as_str()
-                .is_some_and(|s| !s.is_empty()))
+                .is_some_and(|v| !v.trim().is_empty()));
+    if matches!(
+        mode.as_str(),
+        "chatgpt" | "chatgptauthtokens" | "chatgpt_auth_tokens"
+    ) || (mode.is_empty() && id.is_some())
     {
-        return ("openai", None);
+        let address = id.and_then(email).or_else(|| {
+            auth.pointer("/tokens/access_token")?
+                .as_str()
+                .and_then(email)
+        });
+        return ("chatgpt", address);
     }
-    let id = auth.pointer("/tokens/id_token").and_then(Value::as_str);
-    if mode.eq_ignore_ascii_case("chatgpt") || id.is_some() {
-        return ("chatgpt", id.and_then(email));
+    if api {
+        return ("api", None);
     }
     ("unknown", None)
 }
-fn local(home: &Path) -> (&'static str, Option<String>) {
+fn local(home: &Path) -> (&'static str, Option<String>, &'static str) {
     let path = home.join("config.toml");
-    let config = if path.exists() {
-        let Some(s) = read_small(path) else {
-            return ("unknown", None);
-        };
-        s
-    } else {
-        String::new()
+    let standard =
+        std::env::var_os("USERPROFILE").is_some_and(|p| PathBuf::from(p).join(".codex") == home);
+    let channel = match read_small(path.clone()) {
+        Some(config) => route::detect(config.trim_start_matches('\u{feff}'), standard),
+        None if !path.exists() => "official",
+        None => "unknown",
     };
     let auth = read_small(home.join("auth.json"))
-        .and_then(|s| serde_json::from_str(&s).ok())
+        .and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
         .unwrap_or(Value::Null);
-    identity(&config, &auth)
+    let (login, mail) = identity(&auth);
+    // Older phones only understand the single login field.
+    let kind = match (login, channel) {
+        ("api", "official" | "ccOfficial" | "ccProxyOfficial") => "openai",
+        ("api", "thirdParty" | "ccProxyCustom") => "custom",
+        _ => login,
+    };
+    (kind, mail, channel)
 }
 pub fn running() -> Option<bool> {
     static CACHE: Mutex<Option<(Instant, Option<bool>)>> = Mutex::new(None);
@@ -169,10 +171,11 @@ pub fn status(detail: bool) -> Value {
         let home = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("USERPROFILE").map(|v| PathBuf::from(v).join(".codex")));
-        let (mode, address) = home
+        let (mode, address, channel) = home
             .filter(|p| p.is_absolute())
             .map(|p| local(&p))
-            .unwrap_or(("unknown", None));
+            .unwrap_or(("unknown", None, "unknown"));
+        data["route"] = channel.into();
         data["login"] = mode.into();
         if let Some(address) = address {
             data["email"] = address.into()
@@ -198,26 +201,51 @@ mod tests {
     #[test]
     fn modes() {
         let payload = URL_SAFE_NO_PAD.encode(br#"{"email":"user@example.org"}"#);
-        let auth = json!({"auth_mode":"chatgpt","tokens":{"id_token":format!("h.{payload}.s")}});
+        let mut auth = json!({"auth_mode":"chatgpt","OPENAI_API_KEY":"fixture","tokens":{"id_token":format!("h.{payload}.s")}});
         assert_eq!(
-            identity("", &auth),
+            identity(&auth),
             ("chatgpt", Some("user@example.org".into()))
         );
+        auth["auth_mode"] = "apikey".into();
+        assert_eq!(identity(&auth), ("api", None));
+        assert_eq!(identity(&Value::Null), ("unknown", None));
         assert_eq!(
-            identity(
-                "profile='work'\n[profiles.work]\nmodel_provider='custom'",
-                &auth
-            ),
-            ("custom", None)
-        );
-        assert_eq!(
-            identity("", &json!({"auth_mode":"apikey"})),
-            ("openai", None)
-        );
-        assert_eq!(identity("", &Value::Null), ("unknown", None));
-        assert_eq!(
-            identity("", &json!({"tokens":{"id_token":"invalid"}})),
+            identity(&json!({"tokens":{"id_token":"invalid"}})),
             ("chatgpt", None)
+        );
+    }
+    #[test]
+    fn login_precedes_route() {
+        let profile = URL_SAFE_NO_PAD
+            .encode(br#"{"https://api.openai.com/profile":{"email":"demo@example.org"}}"#);
+        let login =
+            json!({"auth_mode":"chatgpt","tokens":{"access_token":format!("h.{profile}.s")}});
+        assert_eq!(
+            identity(&login),
+            ("chatgpt", Some("demo@example.org".into()))
+        );
+        assert_eq!(
+            route::detect("openai_base_url='https://example.org/v1'", false),
+            "thirdParty"
+        );
+    }
+    #[test]
+    #[ignore = "Explicit local smoke test. Never print the account."]
+    fn live_login() {
+        let result = status(true);
+        assert!(result["codexRunning"] == true);
+        assert!(
+            result
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| matches!(k.as_str(), "email" | "login" | "codexRunning" | "route"))
+        );
+        println!(
+            "Active login classification {} · route {} · email present {}",
+            result["login"],
+            result["route"],
+            result["email"].is_string()
         );
     }
 }

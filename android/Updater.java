@@ -25,7 +25,7 @@ public final class Updater {
     }
     static void settings(Activity a){
         boolean linked=!Vault.read(a,"github").isEmpty();
-        new Sheet.Builder(a).setTitle("Codex Box 1.10.0")
+        new Sheet.Builder(a).setTitle("Codex Box 1.10.1")
           .setMessage(linked?status+"。已启用启动检查。安装前将验证文件摘要、包名与签名。":"私库更新需提供仅限 XM114514/Codex-Box 的细粒度令牌，Contents 只读。令牌由 Android Keystore 保护。")
           .setPositiveButton(linked?"检查更新":"配置令牌",(d,i)->{if(linked)check(a,true);else configure(a);})
           .setNegativeButton("关闭",null)

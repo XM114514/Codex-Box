@@ -51,8 +51,17 @@ public final class Link implements X509TrustManager {
         return online()?endpoint:a.getSharedPreferences("appearance",0).getString("host","待连接");
     }
     public static String currentStatus(){return running;}
-    static void status(TextView view){
-        if(online())view.setText(running);
+    private static JSONObject detail;
+    private static void updateRows(TextView view,TextView account,TextView channel){
+        boolean ready=online();
+        JSONObject info=ready?detail:null;
+        String status=ready?state(info):"未连接电脑";
+        if(!status.contentEquals(view.getText()))view.setText(status);
+        account.setText(login(info));
+        channel.setText(route(info));
+    }
+    static void status(TextView view,TextView account,TextView channel){
+        updateRows(view,account,channel);
         android.view.View.OnAttachStateChangeListener observer=new android.view.View.OnAttachStateChangeListener(){
             final Runnable tick=new Runnable(){
                 public void run(){
@@ -66,12 +75,11 @@ public final class Link implements X509TrustManager {
                             rpc("box/status",info->ui.post(()->{
                                 if(generation!=connectionEpoch||lastPoll!=now)return;
                                 waiting=false;
-                                running=state(info);
-                                if(online()&&view.isAttachedToWindow())view.setText(running);
+                                detail=info;running=state(info);
+                                if(online()&&view.isAttachedToWindow())updateRows(view,account,channel);
                             }));
                         }
-                        String label=ready?running:"未连接电脑";
-                        if(!label.contentEquals(view.getText()))view.setText(label);
+                        updateRows(view,account,channel);
                     }
                     view.postDelayed(this,1000);
                 }
@@ -83,7 +91,7 @@ public final class Link implements X509TrustManager {
         if(view.isAttachedToWindow())observer.onViewAttachedToWindow(view);
     }
     static void pause(Activity a){
-        paused=true;connectionEpoch++;
+        paused=true;detail=null;connectionEpoch++;
         a.getSharedPreferences("appearance",0).edit().putBoolean("pauseBox",true).commit();
         try{Object server=live.get();server.getClass().getMethod("disconnect").invoke(server);}
         catch(Exception ignored){Toast(a,"暂停失败，请重启应用");}
@@ -121,7 +129,7 @@ public final class Link implements X509TrustManager {
     }
     private static void clearPair(Activity a){
         if(!Vault.save(a,"pair","")){Toast(a,"无法删除配对记录");return;}
-        connectionEpoch++;bound=false;paused=false;resume="";pinnedKey="";verifiedKey="";trusted="";endpoint="";target="";
+        detail=null;connectionEpoch++;bound=false;paused=false;resume="";pinnedKey="";verifiedKey="";trusted="";endpoint="";target="";
         desktopTicket="";computer="";Options.machine="请先连接电脑";
         SharedPreferences prefs=a.getSharedPreferences("appearance",0);
         SharedPreferences.Editor edit=prefs.edit().remove("host").remove("lastComputer").remove("pauseBox").remove("lastHardware");
@@ -136,15 +144,37 @@ public final class Link implements X509TrustManager {
     static String state(JSONObject obj){
         if(obj==null||!(obj.opt("codexRunning") instanceof Boolean))return "状态未知";
         if(!obj.optBoolean("codexRunning"))return "未启动";
+        return "已启动";
+    }
+    static String login(JSONObject obj){
+        if(obj==null||!obj.optBoolean("codexRunning"))return "—";
         switch(obj.optString("login","")){
-            case "custom":return "已启动 · 第三方 API (Custom)";
-            case "openai":return "已启动 · OpenAI API";
+            case "custom":
+            case "openai":
+            case "api":return "API 密钥";
             case "chatgpt":
                 String account=obj.optString("email","");
                 Activity a=screen.get();
                 boolean hide=a!=null&&a.getSharedPreferences("appearance",0).getBoolean("private",false);
-                return "已启动 · ChatGPT"+(hide||account.isEmpty()?"":"\n"+account);
-            default:return "已启动";
+                return "ChatGPT"+(hide||account.isEmpty()?"":"\n"+account);
+            default:return "未确认";
+        }
+    }
+    static String route(JSONObject obj){
+        if(obj==null||!obj.optBoolean("codexRunning"))return "—";
+        switch(obj.optString("route","")){
+            case "official":return "OpenAI 官方（配置）";
+            case "thirdParty":return "第三方 API（配置）";
+            case "ccOfficial":return "官方（CC Switch 选择）";
+            case "ccProxyOfficial":return "CC Switch · 官方";
+            case "ccProxyCustom":return "CC Switch · 第三方 API";
+            case "ccProxy":return "CC Switch · 上游未知";
+            case "ccUnconfirmed":return "CC Switch 在运行 · 路由未确认";
+            case "magpie":return "Magpie · 上游未知";
+            case "local":return "本地网关 · 上游未知";
+            case "offline":return "本地网关未监听";
+            case "unknown":return "未确认";
+            default:return obj.has("login")?"需更新电脑端":"检测中…";
         }
     }
     static void rpc(String method,java.util.function.Consumer<JSONObject> receive){
@@ -434,7 +464,7 @@ public final class Link implements X509TrustManager {
         Options.device(info);
         canRemove=info.optBoolean("canUnpair",false);
         paused=false;
-        waiting=false;running=state(info);lastPoll=0;
+        waiting=false;detail=info;running=state(info);lastPoll=0;
         computer=info.optString("name","").trim();
         if(computer.isEmpty())computer=info.optString("ipv4",target);
         Activity owner=screen.get();

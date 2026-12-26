@@ -17,17 +17,21 @@ def login_changes(c):
     address='codex-box-test@example.org'
     claims=base64.urlsafe_b64encode(json.dumps({'email':address}).encode()).rstrip(b'=').decode()
     login={'auth_mode':'chatgpt','tokens':{'id_token':'fixture.'+claims+'.example'}}
-    for mode,config,auth in [
-            ('chatgpt','',login),
-            ('openai','',{'auth_mode':'apikey'}),
-            ('custom','model_provider="custom"',login),
-            ('unknown','',{})]:
+    relay='model_provider="custom"\n[model_providers.custom]\nbase_url="https://relay.example/v1"'
+    for mode,config,auth,route in [
+            ('chatgpt','',login,'official'),
+            ('openai','',{'auth_mode':'apikey'},'official'),
+            ('chatgpt','model_provider="custom"',login,'unknown'),
+            ('chatgpt',relay,login,'thirdParty'),
+            ('custom',relay,{'auth_mode':'apikey'},'thirdParty'),
+            ('unknown','model_provider="custom"',{},'unknown'),
+            ('unknown','',{},'official')]:
         (fixture/'config.toml').write_text(config,encoding='utf8')
         (fixture/'auth.json').write_text(json.dumps(auth),encoding='utf8')
-        if mode!='chatgpt':time.sleep(3.2)
+        time.sleep(3.2)
         c.send('{"id":12,"method":"box/status","params":{"identity":true}}')
         actual=json.loads(c.recv(8))['result']
-        expected={'codexRunning':True,'login':mode}
+        expected={'codexRunning':True,'login':mode,'route':route}
         if mode=='chatgpt':expected['email']=address
         assert expected==actual,mode
     print('Login switching and response field limits OK',flush=True)
@@ -50,7 +54,7 @@ def client(url,context,password,ticket=None):
             time.sleep(2)
 
 def initialize(c,page):
-    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.0'}}}))
+    c.send(json.dumps({'id':1,'method':'initialize','params':{'clientInfo':{'name':'codex_box','version':'1.10.1'}}}))
     info=json.loads(c.recv(20))['result']['codexBox']
     assert info['desktop']=='jpeg-v1'
     assert set(('keys','lock','shutdown','normal','privacyScreen'))<=set(info['controls'])
@@ -66,9 +70,9 @@ def initialize(c,page):
         c.send('{"id":4,"method":"box/status","params":{"identity":true}}')
         detail=json.loads(c.recv(8))['result']
         assert detail['codexRunning'] is True
-        assert set(detail) <= {'codexRunning','login','email'}
-        assert detail['login'] in ('chatgpt','custom','openai','unknown')
-        print('Codex active · login type:',detail['login'],'· email available:',bool(detail.get('email')),flush=True)
+        assert set(detail) <= {'codexRunning','login','email','route'}
+        assert detail['login'] in ('chatgpt','custom','openai','api','unknown')
+        print('Codex active · login type:',detail['login'],'· route:',detail['route'],'· email available:',bool(detail.get('email')),flush=True)
     return info
 
 def denied(url,ctx,key,ticket=None):

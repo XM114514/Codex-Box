@@ -90,7 +90,7 @@ public class BindingTest {
         public void rpc(String name,JSONObject params,kotlin.jvm.functions.Function2 callback){
             assert name.equals("box/status") && params.getBoolean("identity");
             polls++;
-            callback.invoke(new JSONObject().put("codex",false).put("codexRunning",active).put("login","custom"),null);
+            callback.invoke(new JSONObject().put("codex",false).put("codexRunning",active).put("login","chatgpt").put("route","ccProxyCustom"),null);
         }
         public boolean getConfigured(){return configured;}
         public boolean getReady(){return configured;}
@@ -108,12 +108,14 @@ public class BindingTest {
         assert !Link.bound() && first.opens==0;
         JSONObject state=new JSONObject().put("codex",false).put("codexRunning",true);
         assert Link.state(state).equals("已启动");
-        assert Link.state(state.put("login","custom")).contains("第三方 API");
-        assert Link.state(state.put("login","openai")).contains("OpenAI API");
+        assert Link.login(state.put("login","api")).contains("API");
+        assert Link.route(state.put("route","magpie")).contains("Magpie");
+        assert Link.route(state.put("route","ccOfficial")).contains("官方");
+        assert Link.route(state.put("route","thirdParty")).contains("第三方 API");
         state.put("login","chatgpt").put("email","user@example.org");
-        assert Link.state(state).contains("user@example.org");
+        assert Link.login(state).contains("user@example.org") && Link.route(state).contains("第三方 API");
         phone.getSharedPreferences("appearance",0).edit().putBoolean("private",true).commit();
-        assert !Link.state(state).contains("@");
+        assert !Link.login(state).contains("@");
         assert Link.state(state.put("codexRunning",false)).equals("未启动");
         assert Link.state(new JSONObject()).equals("状态未知");
         String original=new JSONObject().put("url","wss://192.168.10.20:48521")
@@ -122,7 +124,8 @@ public class BindingTest {
         Link.start(phone,first);
         assert Link.bound() && !Link.paused() && first.opens==1;
         android.widget.TextView view=new android.widget.TextView();
-        Link.status(view);
+        android.widget.TextView identity=new android.widget.TextView(),channel=new android.widget.TextView();
+        Link.status(view,identity,channel);
         assert first.polls==1 && view.getText().toString().contains("已启动");
         first.active=false;
         view.tick();
@@ -132,7 +135,7 @@ public class BindingTest {
         assert first.polls==2;
         first.active=true;view.shown=true;
         view.tick();
-        assert first.polls==3 && view.getText().toString().contains("第三方 API");
+        assert first.polls==3 && channel.getText().toString().contains("第三方 API") && identity.getText().equals("ChatGPT");
         view.observer.onViewDetachedFromWindow(view);
         assert view.pending==null;
         System.out.println("Status RPC / active / stopped / hidden / resumed / detached OK");
@@ -162,7 +165,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1100"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1101"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

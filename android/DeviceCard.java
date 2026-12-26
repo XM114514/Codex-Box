@@ -29,7 +29,8 @@ final class DeviceCard {
             top.addView(text(a,"设备信息  ›",14,BLUE,true));card.addView(top);
             row(a,card,"连接地址",Link.url(a),ink);
             row(a,card,"连接状态",ready?"已连接":Link.paused()?"已暂停":"等待电脑上线",ready?0xff16ab82:ink);
-            Link.status(row(a,card,"Codex","未连接电脑",ink));
+            Link.status(row(a,card,"Codex","未连接电脑",ink),
+                row(a,card,"登录账号","—",ink),row(a,card,"模型渠道","—",ink));
             card.setOnClickListener(v->details(a));
             card.setFocusable(true);
             if(ready){

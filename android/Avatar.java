@@ -8,7 +8,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
-import javax.net.ssl.HttpsURLConnection;
+import android.widget.Toast;
 import org.json.JSONObject;
 
 /** Profile requests stay on ChatGPT. Image fetches never carry account headers. */
@@ -19,13 +19,16 @@ public final class Avatar {
     private static final android.util.LruCache<String,String> profilePictures=new android.util.LruCache<>(64);
     public static void remember(JSONObject claims){
         if(claims==null)return;
-        String url=picture(claims);
+        Set<String> candidates=new LinkedHashSet<>();
+        Portraits.collect(candidates,claims);
+        if(candidates.isEmpty())return;
+        String url=candidates.iterator().next();
         String email=claims.optString("email","");
         JSONObject auth=claims.optJSONObject("https://api.openai.com/auth");
         if(auth==null||email.isEmpty()||url.isEmpty()||url.length()>4096)return;
         String id=auth.optString("chatgpt_account_id","");
         if(id.isEmpty())return;
-        String key=id+"|"+email;
+        String key=key(id,email);
         profilePictures.put(key,url);
         failures.remove(key);
     }
@@ -40,71 +43,90 @@ public final class Avatar {
             label.setBackground(new BitmapDrawable(a.getResources(),bitmap));
         }
     }
-    public static void bind(Activity a,TextView label,Object account){
+    private static String key(String id,String email){
+        return id+"|"+email.trim().toLowerCase(Locale.ROOT);
+    }
+    private static final android.util.LruCache<String,Long> checked=new android.util.LruCache<>(32);
+    private static final Set<TextView> busy=Collections.newSetFromMap(new WeakHashMap<TextView,Boolean>());
+    private static void notice(Activity a,String message){
+        if(!a.isDestroyed()&&!a.isFinishing()&&!hidden(a))Toast.makeText(a,message,Toast.LENGTH_SHORT).show();
+    }
+    public static void bind(Activity a,TextView label,Object card){
         if(hidden(a))return;
+        label.setContentDescription("刷新此账号的头像");
+        label.setOnClickListener(v->refresh(a,label,card,true));
+        refresh(a,label,card,false);
+    }
+    private static Object current(Object card)throws Exception{
+        return card.getClass().getMethod("getAccount").invoke(card);
+    }
+    private static void refresh(Activity a,TextView label,Object card,boolean manual){
+        if(hidden(a)||a.isDestroyed()||a.isFinishing())return;
+        if(busy.contains(label)){
+            if(manual)notice(a,"正在获取头像");
+            return;
+        }
         try{
-            String id=field(account,"Id"),token=field(account,"Token");
-            if(id.isEmpty()||token.isEmpty())return;
-            String key=id+"|"+field(account,"Email");
+            Object account=current(card);
+            String id=field(account,"Id"),token=field(account,"Token"),email=field(account,"Email");
+            if(id.isEmpty()||token.isEmpty()){
+                if(manual)notice(a,"请先刷新账号登录状态");
+                return;
+            }
+            String key=key(id,email);
             Bitmap cached=images.get(key);
-            if(cached!=null){draw(a,label,cached);return;}
+            if(cached!=null)draw(a,label,cached);
+            if(manual)notice(a,"正在刷新头像");
+            busy.add(label);
             worker.execute(()->{
                 Bitmap image=images.get(key);
-                if(image==null){
-                    Long failed=failures.get(key);
-                    if(failed!=null&&System.currentTimeMillis()-failed<900000)return;
+                String result="头像已刷新";
+                Long recent=checked.get(key),failed=failures.get(key);
+                long now=android.os.SystemClock.elapsedRealtime();
+                boolean fresh=image!=null&&recent!=null&&now-recent<1800000;
+                boolean retry=failed==null||now-failed>=30000;
+                if(manual||(!fresh&&retry)){
                     try{
-                        image=load(id,token,profilePictures.get(key));
-                        if(image==null)throw new java.io.IOException();
+                        image=load(id,email,token,profilePictures.get(key));
                         images.put(key,image);
-                    }catch(Exception ignored){failures.put(key,System.currentTimeMillis());return;}
+                        checked.put(key,now);
+                        failures.remove(key);
+                    }catch(Exception ex){
+                        failures.put(key,now);
+                        result=ex instanceof Portraits.Failure?ex.getMessage():"头像刷新失败，请稍后重试";
+                    }
                 }
                 final Bitmap ready=image;
-                a.runOnUiThread(()->draw(a,label,ready));
+                final String message=result;
+                a.runOnUiThread(()->{
+                    busy.remove(label);
+                    if(a.isDestroyed()||a.isFinishing()||hidden(a))return;
+                    try{
+                        Object next=current(card);
+                        if(!key.equals(key(field(next,"Id"),field(next,"Email"))))return;
+                        if(!token.equals(field(next,"Token"))&&ready==null){
+                            failures.remove(key);
+                            refresh(a,label,card,manual);return;
+                        }
+                    }catch(Exception ignored){return;}
+                    draw(a,label,ready);
+                    if(manual)notice(a,message);
+                });
             });
-        }catch(Exception ignored){}
+        }catch(Exception ignored){busy.remove(label);if(manual)notice(a,"无法读取账号资料");}
     }
-    static String picture(JSONObject obj){
-        if(obj==null)return "";
-        return ResetCredits.first(obj,"picture","image","profile_picture_url","avatar_url","picture_url");
-    }
-    static byte[] fetch(URL url,String id,String token)throws Exception{
-        HttpsURLConnection conn=(HttpsURLConnection)url.openConnection();
-        try{
-            conn.setInstanceFollowRedirects(false);conn.setUseCaches(false);
-            conn.setConnectTimeout(5000);conn.setReadTimeout(7000);
-            if(token!=null){
-                conn.setRequestProperty("Authorization","Bearer "+token);
-                conn.setRequestProperty("ChatGPT-Account-Id",id);
-                conn.setRequestProperty("Accept","application/json");
-            }
-            if(conn.getResponseCode()!=200)throw new java.io.IOException();
-            return Radar.read(conn.getInputStream(),token==null?2097152:262144);
-        }finally{conn.disconnect();}
-    }
-    static Bitmap load(String id,String token,String saved)throws Exception{
-        String link="";
+    static Bitmap load(String id,String email,String token,String saved)throws Exception{
+        JSONObject claims=null;
         try{
             String payload=token.split("\\.")[1];
-            JSONObject claims=new JSONObject(new String(android.util.Base64.decode(payload,android.util.Base64.URL_SAFE),StandardCharsets.UTF_8));
-            link=picture(claims);
-            if(link.isEmpty())link=picture(claims.optJSONObject("https://api.openai.com/profile"));
+            claims=new JSONObject(new String(android.util.Base64.decode(payload,android.util.Base64.URL_SAFE),StandardCharsets.UTF_8));
         }catch(Exception ignored){}
-        if(link.isEmpty()&&saved!=null)link=saved;
-        if(link.isEmpty()){
-            URL profile=new URL("https://chatgpt.com/backend-api/me");
-            JSONObject me=new JSONObject(new String(fetch(profile,id,token),StandardCharsets.UTF_8));
-            link=picture(me);
-            if(link.isEmpty())link=picture(me.optJSONObject("user"));
-        }
-        if(link.isEmpty()||link.length()>4096)return null;
-        URL src=new URL(link);
-        String host=src.getHost().toLowerCase(Locale.ROOT);
-        if(!"https".equals(src.getProtocol())||src.getUserInfo()!=null||src.getPort()!=-1||
-                !(host.equals("chatgpt.com")||host.endsWith(".openai.com")||host.endsWith(".oaistatic.com")||
-                host.endsWith(".oaiusercontent.com")||host.endsWith(".googleusercontent.com")||
-                host.equals("avatars.githubusercontent.com")||host.equals("s.gravatar.com")))return null;
-        byte[] bytes=fetch(src,null,null);
+        return Portraits.resolve(email,claims,saved,new Portraits.Source<Bitmap>(){
+            public JSONObject profile()throws Exception{return Portraits.profile(id,token);}
+            public Bitmap image(URL url)throws Exception{return decode(Portraits.download(url));}
+        });
+    }
+    private static Bitmap decode(byte[] bytes){
         BitmapFactory.Options opts=new BitmapFactory.Options();opts.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(bytes,0,bytes.length,opts);
         int size=Math.max(opts.outWidth,opts.outHeight);
