@@ -515,8 +515,41 @@ pub fn guard() -> bool {
     restored
 }
 
+// Only the isolated transport test uses this pipe. Never create a window or touch a monitor.
+#[cfg(test)]
+pub(crate) fn mock_cover(mode: &'static str) -> Result<()> {
+    let mut proc = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "privacy::tests::pipe_sink",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("CODEXBOX_MOCK_DISPLAY_PIPE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(0x08000000)
+        .spawn()?;
+    let input = proc.stdin.take();
+    *DISPLAY.lock().unwrap() = Some(Shield {
+        proc,
+        input,
+        last: Instant::now() - RENEW,
+        mode,
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "Subprocess only for privacy_across_reconnect"]
+    fn pipe_sink() {
+        if std::env::var_os("CODEXBOX_MOCK_DISPLAY_PIPE").is_some() {
+            std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink()).unwrap();
+        }
+    }
     use super::*;
     #[test]
     fn display_requires_stream_or_explicit_independent_grant() {

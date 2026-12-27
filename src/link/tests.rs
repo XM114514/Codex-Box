@@ -48,6 +48,9 @@ async fn request(server: &Service, secret: &str, ticket: Option<&str>) -> Result
     Ok(client_async(req, socket).await?.0)
 }
 async fn init(client: &mut Client) -> Result<String> {
+    init_with_display(client, "normal").await
+}
+async fn init_with_display(client: &mut Client, expected: &str) -> Result<String> {
     client.send(Message::text(r#"{"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex_box","title":"Codex Box","version":"1.6.4"},"capabilities":{"experimentalApi":true}}}"#)).await?;
     let resp: serde_json::Value = serde_json::from_str(client.next().await.unwrap()?.to_text()?)?;
     assert_eq!(resp["result"]["codexBox"]["os"], "Windows");
@@ -63,6 +66,9 @@ async fn init(client: &mut Client) -> Result<String> {
     );
     let box_info = &resp["result"]["codexBox"];
     assert_eq!(box_info["desktop"], "jpeg-v1");
+    assert_eq!(box_info["displayMode"], expected);
+    assert_eq!(box_info["retained"], true);
+    assert_eq!(box_info["restoreOnDisconnect"], false);
     assert_eq!(box_info["controls"][0], "keys");
     let ticket = box_info["desktopTicket"].as_str().unwrap();
     assert_eq!(ticket.len(), 32);
@@ -385,4 +391,47 @@ fn exit_actions_require_real_control_and_run_once() {
         assert_eq!(p.take(), (mute, lock));
         assert_eq!(p.take(), (false, false));
     }
+}
+
+#[tokio::test]
+#[ignore = "Run alone because the guard is PC-wide. A pipe fixture replaces physical output."]
+async fn privacy_across_reconnect() -> Result<()> {
+    let mut net = crate::adapters::sample();
+    net.ip = Ipv4Addr::LOCALHOST;
+    let server = Service::start_with(net, 0, None).await?;
+    let code = server.snapshot().code;
+    let mut phone = connect(&server, &code).await?;
+    init(&mut phone).await?;
+    for mode in ["privacyScreen", "displayOff"] {
+        crate::privacy::mock_cover(mode)?;
+        phone.close(None).await?;
+        drop(phone);
+        timeout(Duration::from_secs(4), async {
+            while server.snapshot().online {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?;
+        assert_eq!(crate::privacy::current(), mode);
+        phone = connect(&server, &code).await?;
+        init_with_display(&mut phone, mode).await?;
+        phone
+            .send(Message::text(r#"{"method":"box/display","id":41}"#))
+            .await?;
+        let status: serde_json::Value =
+            serde_json::from_str(phone.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(status["result"]["displayMode"], mode);
+        assert_eq!(status["result"]["streaming"], false);
+        // Local restore must be reflected immediately without requiring another stream.
+        crate::privacy::action("normal", true)?;
+        phone
+            .send(Message::text(r#"{"method":"box/display","id":42}"#))
+            .await?;
+        let status: serde_json::Value =
+            serde_json::from_str(phone.next().await.unwrap()?.to_text()?)?;
+        assert_eq!(status["result"]["displayMode"], "normal");
+    }
+    drop(phone);
+    server.shutdown().await;
+    Ok(())
 }
