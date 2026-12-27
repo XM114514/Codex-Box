@@ -11,7 +11,7 @@ import "./style.css"
 
 type Adapter={ip:string;prefix:number;mac:string;kind:string;label:string;name:string}
 type Wake={ip?:string;mac?:string;magic?:boolean;armed?:boolean;shutdown?:boolean;ethernet?:boolean;error?:boolean;busy?:boolean}
-type Status={privacy?:string;settings?:{reading:boolean;agent?:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{progress?:number;configured?:boolean;label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
+type Status={privacy?:string;settings?:{boot?:{enabled?:boolean;busy?:boolean;error?:string};reading:boolean;agent?:boolean;awake:boolean;failed:boolean;startup:{enabled?:boolean;busy?:boolean;error?:boolean;other?:boolean};wake:Wake};update?:{progress?:number;configured?:boolean;label:string;available:boolean;busy:boolean};light:boolean;selected?:Adapter;adapters:Adapter[];link:{
  fingerprint:string;connectionId:string;desktopAllowed:boolean;clipboard?:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
@@ -82,7 +82,7 @@ function App(){
  return <main>
   {hint&&<span className="tapHint" role="status">{hint}</span>}
   <header className="flex items-center">
-    <button aria-label="应用图标" onClick={e=>celebrate(e.currentTarget)}><img width="33" src={logo}/></button><button className="brand" onClick={developer}>Codex Box</button><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.progress!=null?"下载 "+data.update.progress+"%":data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.8.1 · 最新":"0.8.1 · 更新"}</button>
+    <button aria-label="应用图标" onClick={e=>celebrate(e.currentTarget)}><img width="33" src={logo}/></button><button className="brand" onClick={developer}>Codex Box</button><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.progress!=null?"下载 "+data.update.progress+"%":data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.9.0 · 最新":"0.9.0 · 更新"}</button>
     <div className="grow"/>
     {data.privacy&&data.privacy!=="normal"&&<button className="link" onClick={()=>command("restore-display")}>{data.privacy==="displayOff"?"显示器待机":"隐私屏保"} · 恢复</button>}
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
@@ -97,7 +97,9 @@ function App(){
     <article>
       <h2><Settings/> 常规</h2>
       <div className="prefrow"><div><b>登录后自动启动</b><p>{prefs?.startup.error?"读取或更改失败，请检查权限":prefs?.startup.other?"启动项指向旧版本，开启后更新路径":"登录 Windows 后在托盘运行"}</p></div>
-      <Switch.Root aria-label="登录后自动启动" className="switch" disabled={prefs?.startup.busy} checked={!!prefs?.startup.enabled} onCheckedChange={v=>command(v?"auto-on":"auto-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <Switch.Root aria-label="登录后自动启动" className="switch" disabled={prefs?.startup.busy||prefs?.boot?.enabled||prefs?.boot?.busy} checked={!!prefs?.startup.enabled} onCheckedChange={v=>command(v?"auto-on":"auto-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <div className="prefrow"><div><b>开机连接</b><p>{prefs?.boot?.error||(prefs?.boot?.busy?"正在检查启动任务…":"需要管理员确认。登录前仅连接已配对手机并显示状态，登录后接管远控")}</p></div>
+      <Switch.Root aria-label="开机连接" className="switch" disabled={!!prefs?.boot?.busy} checked={!!prefs?.boot?.enabled} onCheckedChange={v=>command(v?"boot-on":"boot-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>防止电脑休眠</b><p>{prefs?.failed?"设置失败，请检查本地目录权限":"仅在运行时阻止自动睡眠，允许息屏"}</p></div>
       <Switch.Root aria-label="防止电脑休眠" className="switch" checked={!!prefs?.awake} onCheckedChange={v=>command(v?"sleep-on":"sleep-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许读取对话</b><p>仅限已授权手机，含项目和媒体。重启后保留</p></div>
@@ -165,7 +167,7 @@ function App(){
        <p>已配对的手机可使用本机 Codex 账号与额度发起任务，选择只读或项目内编辑。请确认手机可信。此授权对当前手机持续有效，直至手动关闭或撤销控制。</p>
        <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command("agent-on");popup(null)}}>允许操作</button></div>
     </>:modal==="update"?<>
-      <h3>Codex Box 0.8.1</h3><p>{data.update?.label}</p>
+      <h3>Codex Box 0.9.0</h3><p>{data.update?.label}</p>
       {data.update?.progress!=null&&<progress aria-label="更新进度" value={data.update.progress} max={100}/>}
       <p>启动时自动检查 GitHub 正式版。校验后程序会重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>

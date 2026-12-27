@@ -5,6 +5,9 @@ import android.graphics.*;
 import android.graphics.drawable.BitmapDrawable;
 import android.widget.TextView;
 import java.net.URL;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
@@ -14,6 +17,25 @@ import org.json.JSONObject;
 /** Profile requests stay on ChatGPT. Image fetches never carry account headers. */
 public final class Avatar {
     private static final ExecutorService worker=Executors.newFixedThreadPool(2);
+    private static final ExecutorService disk=Executors.newSingleThreadExecutor();
+    private static final Map<String,List<Completion>> pending=new HashMap<>();
+    private interface Completion { void accept(Bitmap image,String message); }
+    // Keys are scoped to both the workspace and the user. Never persist the bearer or a signed URL.
+    static File thumb(Activity a,String key)throws Exception{
+        byte[] digest=MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+        return new File(a.getCacheDir(),"portrait-"+android.util.Base64.encodeToString(digest,11)+".png");
+    }
+    private static void save(Activity a,String key,Bitmap image){
+        try{
+            File dest=thumb(a,key),tmp=new File(dest.getPath()+".part");
+            try(FileOutputStream f=new FileOutputStream(tmp)){
+                if(!image.compress(Bitmap.CompressFormat.PNG,100,f))return;
+            }
+            if(!tmp.renameTo(dest))tmp.delete();
+            File[] files=a.getCacheDir().listFiles((dir,name)->name.startsWith("portrait-"));
+            if(files!=null)for(File f:files)if(System.currentTimeMillis()-f.lastModified()>604800000L)f.delete();
+        }catch(Exception ignored){}
+    }
     private static final android.util.LruCache<String,Bitmap> images=new android.util.LruCache<>(32);
     private static final android.util.LruCache<String,Long> failures=new android.util.LruCache<>(64);
     private static final android.util.LruCache<String,String> profilePictures=new android.util.LruCache<>(64);
@@ -76,21 +98,62 @@ public final class Avatar {
             String key=key(id,email);
             Bitmap cached=images.get(key);
             if(cached!=null)draw(a,label,cached);
+            Long last=checked.get(key);
+            if(!manual&&cached!=null&&last!=null&&android.os.SystemClock.elapsedRealtime()-last<1800000)return;
             if(manual)notice(a,"正在刷新头像");
             busy.add(label);
-            worker.execute(()->{
+            Completion finish=(ready,message)->{
+                if(message!=null)busy.remove(label);
+                if(a.isDestroyed()||a.isFinishing()||hidden(a))return;
+                try{
+                    Object next=current(card);
+                    if(!key.equals(key(field(next,"Id"),field(next,"Email"))))return;
+                    if(message!=null&&!token.equals(field(next,"Token"))&&ready==null){
+                        failures.remove(key);
+                        refresh(a,label,card,manual);return;
+                    }
+                }catch(Exception ignored){return;}
+                draw(a,label,ready);
+                if(manual&&message!=null)notice(a,message);
+            };
+            List<Completion> same=pending.get(key);
+            if(same!=null){same.add(finish);return;}
+            List<Completion> callbacks=new ArrayList<>();
+            callbacks.add(finish);pending.put(key,callbacks);
+            disk.execute(()->{
+                if(cached==null&&!hidden(a))try{
+                    File file=thumb(a,key);
+                    long age=System.currentTimeMillis()-file.lastModified();
+                    if(age>=0&&age<604800000L&&file.length()>0&&file.length()<150000){
+                        Bitmap local=BitmapFactory.decodeFile(file.getPath());
+                        if(local!=null&&local.getWidth()==144&&local.getHeight()==144){
+                            images.put(key,local);
+                            checked.put(key,android.os.SystemClock.elapsedRealtime()-age);
+                            a.runOnUiThread(()->{for(Completion c:callbacks)c.accept(local,null);});
+                        }
+                    }
+                }catch(Exception ignored){}
+                worker.execute(()->{
                 Bitmap image=images.get(key);
                 String result="头像已刷新";
                 Long recent=checked.get(key),failed=failures.get(key);
                 long now=android.os.SystemClock.elapsedRealtime();
                 boolean fresh=image!=null&&recent!=null&&now-recent<1800000;
                 boolean retry=failed==null||now-failed>=30000;
-                if(manual||(!fresh&&retry)){
+                if(!hidden(a)&&(manual||(!fresh&&retry))){
                     try{
-                        image=load(id,email,token,profilePictures.get(key));
+                        String known=profilePictures.get(key);
+                        // A verified login may already include an avatar. Cold start can skip /me.
+                        if(!manual&&image==null&&known!=null)try{
+                            URL url=new URL(known);
+                            if(Portraits.safe(url))image=decode(Portraits.download(url));
+                        }catch(Exception ignored){}
+                        if(image==null||manual||!fresh&&recent!=null)image=load(id,email,token,known);
                         images.put(key,image);
                         checked.put(key,now);
                         failures.remove(key);
+                        final Bitmap latest=image;
+                        disk.execute(()->save(a,key,latest));
                     }catch(Exception ex){
                         failures.put(key,now);
                         result=ex instanceof Portraits.Failure?ex.getMessage():"头像刷新失败，请稍后重试";
@@ -99,18 +162,9 @@ public final class Avatar {
                 final Bitmap ready=image;
                 final String message=result;
                 a.runOnUiThread(()->{
-                    busy.remove(label);
-                    if(a.isDestroyed()||a.isFinishing()||hidden(a))return;
-                    try{
-                        Object next=current(card);
-                        if(!key.equals(key(field(next,"Id"),field(next,"Email"))))return;
-                        if(!token.equals(field(next,"Token"))&&ready==null){
-                            failures.remove(key);
-                            refresh(a,label,card,manual);return;
-                        }
-                    }catch(Exception ignored){return;}
-                    draw(a,label,ready);
-                    if(manual)notice(a,message);
+                    pending.remove(key);
+                    for(Completion c:callbacks)c.accept(ready,message);
+                });
                 });
             });
         }catch(Exception ignored){busy.remove(label);if(manual)notice(a,"无法读取账号资料");}

@@ -97,6 +97,8 @@ impl Remote {
             s["nonce"] = nonce.into();
             s["busy"] = true.into();
             s["error"] = Value::Null;
+            s["differentRoute"] = false.into();
+            s["requested"] = p["id"].clone();
         }
         s.clone()
     }
@@ -120,7 +122,10 @@ impl Worker {
         Self { tx, state, alive }
     }
 }
-struct Client {
+pub(crate) struct Client {
+    read_only: bool,
+    reveal: Option<String>,
+    route: Option<(String, String, String)>,
     child: Child,
     pipe: ChildStdin,
     events: mpsc::Receiver<Value>,
@@ -135,7 +140,14 @@ impl Drop for Client {
     }
 }
 impl Client {
-    fn start(state: State, alive: Arc<AtomicBool>) -> Result<Self> {
+    pub(crate) fn reader() -> Result<Self> {
+        Self::start(
+            Arc::new(Mutex::new(json!({}))),
+            Arc::new(AtomicBool::new(true)),
+            true,
+        )
+    }
+    fn start(state: State, alive: Arc<AtomicBool>, read_only: bool) -> Result<Self> {
         let exe = executable()?;
         let mut child = Command::new(exe)
             .args(["app-server"])
@@ -159,6 +171,9 @@ impl Client {
             }
         });
         let mut c = Self {
+            read_only,
+            reveal: None,
+            route: None,
             child,
             pipe,
             events,
@@ -171,7 +186,12 @@ impl Client {
         Ok(c)
     }
     fn permitted(&self) -> bool {
-        self.alive.load(Ordering::Acquire) && crate::settings::can_send()
+        self.alive.load(Ordering::Acquire)
+            && if self.read_only {
+                crate::settings::can_read()
+            } else {
+                crate::settings::can_send()
+            }
     }
     fn write(&mut self, m: Value) -> Result<()> {
         ensure!(self.permitted(), "电脑授权已关闭");
@@ -219,6 +239,9 @@ impl Client {
                 s["draft"] = "".into();
             }
             "turn/completed" if s["turn"] == p["turn"]["id"] => {
+                if let Some(id) = self.reveal.take() {
+                    reveal(&id);
+                }
                 s["running"] = false.into();
                 s["draft"] = "".into();
                 s["stage"] = p["turn"]["status"].clone();
@@ -230,18 +253,32 @@ impl Client {
         }
         Ok(())
     }
-    fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub(crate) fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
+        ensure!(self.permitted(), "会话权限已关闭");
+        ensure!(
+            !self.read_only
+                || matches!(
+                    method,
+                    "initialize" | "thread/read" | "thread/items/list" | "thread/turns/list"
+                ),
+            "只读模式"
+        );
+        self.rpc_inner(method, params)
+    }
+    fn rpc_inner(&mut self, method: &str, params: Value) -> Result<Value> {
         self.seq += 1;
         self.write(json!({"method":method,"params":params,"id":self.seq}))?;
         let start = Instant::now();
-        while self.permitted() && start.elapsed() < Duration::from_secs(30) {
+        while self.permitted()
+            && start.elapsed() < Duration::from_secs(if self.read_only { 4 } else { 30 })
+        {
             match self.events.recv_timeout(Duration::from_millis(150)) {
                 Ok(m) if m["id"] == self.seq && !m["method"].is_string() => {
-                    ensure!(
-                        m.get("error").is_none(),
-                        "Codex 拒绝了 {method}，请核对项目、模型和权限"
-                    );
-                    return Ok(m["result"].clone());
+                    if let Some(err) = m.get("error").filter(|e| !e.is_null()) {
+                        return Err(failure(method, err));
+                    }
+                    let mut reply = m;
+                    return Ok(reply["result"].take());
                 }
                 Ok(m) => self.event(&m)?,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -305,13 +342,69 @@ impl Client {
             init["cwd"] = json!(cwd);
             self.rpc("thread/start", init)?
         } else {
-            init["threadId"] = id.into();
-            init["excludeTurns"] = true.into();
-            self.rpc("thread/resume", init)?
+            // Resume the saved environment. Apply the chosen model and sandbox only at turn/start.
+            let metadata = self
+                .rpc("thread/read", json!({"threadId":id,"includeTurns":false}))
+                .ok();
+            if let Some(m) = &metadata {
+                ensure!(m["thread"]["id"] == id, "会话标识已变化");
+                ensure!(
+                    m["thread"]["status"]["type"] != "active",
+                    "电脑正在处理这条会话，完成后再发送"
+                );
+            }
+            let mut resume = json!({"threadId":id,"excludeTurns":true});
+            // Older local servers may silently choose the new provider. Require a
+            // deliberate choice before any input can be routed to a different account.
+            let configured = self
+                .rpc("config/read", json!({"includeLayers":false}))
+                .ok()
+                .map(|v| {
+                    v["config"]["model_provider"]
+                        .as_str()
+                        .unwrap_or("openai")
+                        .to_owned()
+                });
+            let original = metadata
+                .as_ref()
+                .and_then(|m| m["thread"]["modelProvider"].as_str());
+            let choice = original
+                .zip(configured.as_deref())
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| (id.to_string(), a.to_string(), b.to_string()));
+            let agreed = choice.is_some() && self.route == choice;
+            if choice.is_some() && !agreed && p["originalRoute"] != true {
+                bail!("本会话的原模型渠道与当前渠道不同 · 再次发送可确认原渠道");
+            }
+            if p["originalRoute"] == true || agreed {
+                let saved = metadata
+                    .as_ref()
+                    .and_then(|m| m["thread"]["modelProvider"].as_str())
+                    .context("无法核实原渠道，请在电脑切回后再试")?;
+                ensure!(saved.len() <= 128 && !saved.is_empty(), "原渠道不可用");
+                resume["modelProvider"] = saved.into();
+                self.route = choice;
+            }
+            match self.rpc("thread/resume", resume.clone()) {
+                Ok(s) => s,
+                Err(e) if e.to_string().contains("索引未找到") => {
+                    resume["path"] = json!(crate::library::resume_path(id)?);
+                    self.rpc("thread/resume", resume)?
+                }
+                Err(e) => return Err(e),
+            }
         };
         let thread = &session["thread"];
         let thread_id = thread["id"].as_str().context("未返回会话编号")?;
         ensure!(new || thread_id == id, "会话已变化");
+        if let Some((target, provider, _)) = &self.route
+            && target == thread_id
+        {
+            ensure!(
+                thread["modelProvider"] == *provider,
+                "未能确认原渠道，消息未发送"
+            );
+        }
         ensure!(
             thread["status"]["type"] != "active",
             "电脑正在执行该会话，请稍后再试"
@@ -319,6 +412,9 @@ impl Client {
         turn["threadId"] = thread_id.into();
         let result = self.rpc("turn/start", turn)?;
         ensure!(result["turn"]["id"].is_string(), "未收到生成确认");
+        if new {
+            self.reveal = Some(thread_id.to_owned());
+        }
         let mut state = self.state.lock().unwrap();
         state["id"] = thread_id.into();
         state["turn"] = result["turn"]["id"].clone();
@@ -327,6 +423,61 @@ impl Client {
         state["draft"] = "".into();
         state["notice"] = Value::Null;
         Ok(())
+    }
+}
+// Redact server messages: they can contain local paths, prompt text or upstream URLs.
+fn failure(method: &str, e: &Value) -> anyhow::Error {
+    let text = e["message"].as_str().unwrap_or("").to_ascii_lowercase();
+    let kind = e["data"]["type"].as_str().unwrap_or("");
+    let code = e["code"].as_i64().unwrap_or(0);
+    let hint = if kind == "modelProviderMismatch"
+        || text.contains("provider mismatch")
+        || text.contains("different model provider")
+    {
+        "本会话的原模型渠道与当前渠道不同"
+    } else if text.contains("not found")
+        || text.contains("no rollout")
+        || text.contains("does not exist")
+    {
+        "索引未找到该会话，请刷新会话列表"
+    } else if text.contains("locked")
+        || text.contains("busy")
+        || text.contains("already in use")
+        || text.contains("active turn")
+        || text.contains("owned by")
+    {
+        "会话正在其他窗口运行，等待完成后再试"
+    } else if text.contains("mcp") {
+        "项目依赖的 MCP 服务未就绪，请在电脑检查服务"
+    } else if text.contains("permission") || text.contains("access denied") {
+        "当前项目权限不足，请在电脑检查授权"
+    } else if text.contains("model") || text.contains("provider") {
+        "当前模型或渠道不可用，请检查电脑配置"
+    } else if code == -32602 {
+        "当前 Codex 不支持该参数，请更新电脑上的 Codex"
+    } else {
+        "未完成，请在电脑检查会话状态和 Codex 版本"
+    };
+    anyhow::anyhow!("{hint} · {method} ({code})")
+}
+fn reveal(id: &str) {
+    if cfg!(test)
+        || !crate::library::valid(id)
+        || !crate::settings::can_send()
+        || crate::codex::running() != Some(true)
+    {
+        return;
+    }
+    let url: Vec<u16> = format!("codex://threads/{id}\0").encode_utf16().collect();
+    unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
     }
 }
 fn turn_params(p: &Value, models: &[Value]) -> Result<Value> {
@@ -359,7 +510,7 @@ fn turn_params(p: &Value, models: &[Value]) -> Result<Value> {
     Ok(args)
 }
 fn serve(rx: mpsc::Receiver<Value>, state: &State, alive: &Arc<AtomicBool>) -> Result<()> {
-    let mut client = Client::start(state.clone(), alive.clone())?;
+    let mut client = Client::start(state.clone(), alive.clone(), false)?;
     let models = client.models()?;
     *state.lock().unwrap() = json!({"models":models,"loading":false});
     while client.permitted() {
@@ -368,6 +519,9 @@ fn serve(rx: mpsc::Receiver<Value>, state: &State, alive: &Arc<AtomicBool>) -> R
             let mut s = state.lock().unwrap();
             s["busy"] = false.into();
             if let Err(e) = r {
+                s["differentRoute"] = (p["originalRoute"] != true
+                    && e.to_string().starts_with("本会话的原模型渠道"))
+                .into();
                 s["error"] = e.to_string().into();
             }
         }
@@ -413,8 +567,41 @@ mod tests {
         });
         let available = controller.request(&json!({"op":"status"}));
         let model = &available["models"][0];
-        for n in 0..3 {
-            let send = json!({"id":id,"op":"send","nonce":format!("message-{n}"),"permission":"read-only","model":model["id"],"effort":model["levels"][0],"text":"Local test"});
+        for n in 0..19 {
+            if n == 2 {
+                let alternate = conf.replacen(
+                    "model_provider=\"local_test\"",
+                    "model_provider=\"local_other\"",
+                    1,
+                );
+                let block = "\nname=\"other\"\nbase_url=\"http://127.0.0.1:1/v1\"\nwire_api=\"responses\"\n";
+                std::fs::write(
+                    PathBuf::from(&tmp).join("config.toml"),
+                    format!("{alternate}\n[model_providers.local_other]{block}"),
+                )
+                .unwrap();
+            }
+            if n == 1 || n == 2 {
+                controller.clear();
+                controller.request(&json!({"op":"models"}));
+                wait(|| controller.request(&json!({"op":"status"}))["models"][0]["id"].is_string());
+            }
+            let mut send = json!({"id":id,"op":"send","nonce":format!("message-{n}"),"permission":"read-only","model":model["id"],"effort":model["levels"][0],"text":"Local test"});
+            if n == 2 {
+                let mut wrong = send.clone();
+                wrong["nonce"] = "different-route".into();
+                assert_eq!(controller.request(&wrong)["busy"], true);
+                wait(|| controller.request(&json!({"op":"status"}))["busy"] != true);
+                let r = controller.request(&json!({"op":"status"}));
+                assert_eq!(
+                    r["differentRoute"], true,
+                    "route response: {} {}",
+                    r["error"], r["running"]
+                );
+            }
+            if n == 2 {
+                send["originalRoute"] = true.into();
+            }
             assert_eq!(controller.request(&send)["busy"], true);
             wait(|| {
                 let s = controller.request(&json!({"op":"status"}));
@@ -426,7 +613,7 @@ mod tests {
                     id = s["id"].as_str().unwrap().to_owned();
                 }
                 assert_eq!(s["id"], id);
-                if n == 2 {
+                if n == 18 {
                     if s["running"] != true {
                         return false;
                     }
@@ -438,18 +625,27 @@ mod tests {
                 }
                 s["running"] == false
             });
-            if n == 2 {
+            if n == 18 {
                 wait(|| controller.request(&json!({"op":"status"}))["stage"] == "interrupted");
             } else {
                 assert_ne!(controller.request(&send)["busy"], true);
                 wait(|| reader.request(&json!({"op":"list"}))["items"][0]["id"] == id);
                 wait(|| {
-                    reader
-                        .request(&json!({"op":"open","id":id}))
-                        .to_string()
-                        .matches("local-test")
-                        .count()
-                        > n
+                    let mut offset = 0;
+                    let mut replies = 0;
+                    for _ in 0..8 {
+                        let page = reader.request(&json!({"op":"open","id":id,"offset":offset}));
+                        assert_eq!(page["api"], true, "expected App Server pages");
+                        replies += page.to_string().matches("local-test").count();
+                        if page["more"] == false {
+                            break;
+                        }
+                        let next = page["next"].as_u64().unwrap();
+                        assert!(next > offset);
+                        offset = next;
+                    }
+                    assert!(replies <= n + 1, "duplicate messages");
+                    replies == n + 1 && (n < 16 || offset > 0)
                 });
             }
         }

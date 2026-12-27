@@ -2,6 +2,7 @@
 mod adapters;
 mod agent;
 mod audio;
+mod boot;
 mod clipboard;
 mod codex;
 mod core;
@@ -18,6 +19,9 @@ mod tray;
 mod update;
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--boot-link") {
+        std::process::exit(if boot::serve().is_ok() { 0 } else { 1 });
+    }
     if std::env::args().nth(1).as_deref() == Some("--audio-guard") {
         std::process::exit(audio::guard())
     }

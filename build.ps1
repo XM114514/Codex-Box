@@ -11,10 +11,10 @@ cargo test --release --locked
 if($LASTEXITCODE){throw "Rust tests failed"}
 cargo build --release --locked
 if($LASTEXITCODE){throw "PC build failed"}
-New-Item -ItemType Directory -Path 'release\0.8.1' -Force | Out-Null
-Copy-Item -LiteralPath 'target\release\CodexBox.exe' -Destination 'release\0.8.1\CodexBox.exe'
-Copy-Item -LiteralPath 'README.md' -Destination 'release\0.8.1\README.md'
-Copy-Item -LiteralPath 'THIRD-PARTY.txt' -Destination 'release\0.8.1\THIRD-PARTY.txt'
+New-Item -ItemType Directory -Path 'release\0.9.0' -Force | Out-Null
+Copy-Item -LiteralPath 'target\release\CodexBox.exe' -Destination 'release\0.9.0\CodexBox.exe'
+Copy-Item -LiteralPath 'README.md' -Destination 'release\0.9.0\README.md'
+Copy-Item -LiteralPath 'THIRD-PARTY.txt' -Destination 'release\0.9.0\THIRD-PARTY.txt'
 if($Apk){
     python android\build.py $Apk
     if($LASTEXITCODE){throw "Android build failed"}

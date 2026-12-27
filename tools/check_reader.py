@@ -48,6 +48,7 @@ with sync_playwright() as p:
     page.route('**/*',serve)
     page.goto('https://reader.invalid/index.html?dark=false&host=Desktop')
     page.locator('.row').nth(2).wait_for(timeout=8000)
+    assert page.locator('#tabs,#home,#grid,#chat').count()==0
     page.screenshot(path=out/'conversations.png')
     page.locator("nav button[data-filter=local]").click()
     page.locator("#find").click()
@@ -93,7 +94,9 @@ with sync_playwright() as p:
             let m=JSON.parse(e.data)
             if(m.op==='send'){
                 window.sent=m
-                value={...value,nonce:m.nonce,id:'C2',running:true,stage:'agentMessage',draft:'正在整理'}
+                if(m.id==='C2'&&!m.originalRoute){
+                    value={...value,nonce:m.nonce,requested:m.id,differentRoute:true,error:'本会话的原模型渠道与当前渠道不同'}
+                }else value={...value,error:null,differentRoute:false,nonce:m.nonce,id:'C2',running:true,stage:'agentMessage',draft:'正在整理'}
             }
             if(m.op==='stop'){
                 window.stopped=m
@@ -136,6 +139,13 @@ with sync_playwright() as p:
     page.get_by_label('停止生成').click()
     page.get_by_text('已停止',exact=True).wait_for(timeout=5000)
     assert page.evaluate("window.stopped?.id==='C2'")
+    page.locator('#input').fill('确认原渠道')
+    page.locator('#send').click()
+    page.get_by_text('本会话的原模型渠道与当前渠道不同',exact=True).wait_for(timeout=5000)
+    page.locator('#send').click()
+    page.locator('#menu button').filter(has_text='使用原渠道发送').click()
+    page.get_by_text('正在整理',exact=True).wait_for(timeout=5000)
+    assert page.evaluate("window.sent.originalRoute===true")
     page.locator('#back').click()
     page.locator('#search').fill('')
     page.locator('nav button[data-filter=cloud]').click()

@@ -23,7 +23,7 @@ class Loopback(BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers['content-length']))
         self.server.count += 1
         n = self.server.count
-        if n > 2:
+        if n > 18:
             time.sleep(30)  # Leave the final turn pending for turn/interrupt.
             return
         text = "local-test"
@@ -74,6 +74,6 @@ wire_api="responses"
                     with sqlite3.connect(db) as conn:
                         print(conn.execute("SELECT source,thread_source,archived,rollout_path IS NOT NULL FROM threads").fetchall())
                 raise SystemExit(1)
-            assert server.count >= 2
+            assert server.count == 19
         finally:
             server.shutdown()

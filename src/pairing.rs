@@ -69,6 +69,7 @@ pub fn path() -> Option<PathBuf> {
     )
 }
 pub fn forget() -> Result<()> {
+    crate::boot::forget();
     if let Some(path) = path()
         && path.try_exists()?
     {

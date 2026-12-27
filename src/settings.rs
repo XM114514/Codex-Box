@@ -140,7 +140,7 @@ impl Power {
         self.failed = false;
     }
     pub fn snapshot(&self) -> Value {
-        json!({"agent":can_send(),"reading":can_read(),"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
+        json!({"boot":crate::boot::status(),"agent":can_send(),"reading":can_read(),"awake":self.on,"failed":self.failed,"startup":*START.lock().unwrap(),"wake":*WOL.lock().unwrap()})
     }
 }
 fn apply(on: bool) -> bool {

@@ -1,4 +1,4 @@
-# Codex Box · Windows 0.8.1 / Android 1.16.1
+# Codex Box · Windows 0.9.0 / Android 1.17.0
 
 [项目概述与需求进度](https://github.com/XM114514/Codex-Box/blob/main/md/项目概述.md) · [开发同步规则](https://github.com/XM114514/Codex-Box/blob/main/AGENTS.md) · [GitHub 公开仓库](https://github.com/XM114514/Codex-Box)
 
@@ -6,11 +6,11 @@
 
 ## 安装前
 
-- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.8.1)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
+- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.9.0)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
 - 运行 `CodexBox.exe` 需要 Windows 10/11 x64 和 Microsoft Edge WebView2。无需管理员权限。若之前的版本还在托盘，建议先通过它的「退出」菜单关闭，避免同时显示两个托盘入口。
-- 手机安装 `CodexBox-1.16.1.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 25。请使用这版连接 Windows 0.8.1。
+- 手机安装 `CodexBox-1.17.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 26。请使用这版连接 Windows 0.9.0。
 - **请先保护原版数据。** 本机新签名与最初的 1.6.4 不同，Android 无法直接覆盖同包名、不同签名的应用。若需保留原版数据，请先保留原安装并使用原签名密钥重新签包。没有原密钥时，先在旧应用中导出可导出的数据，记录唤醒配置，确认账号可重新登录、可接受其余本地数据丢失后，再卸载原版并安装新版。旧的 `.alpha` 测试包可共存，数据相互独立。本工具不会自动卸载任何应用。[Android 签名说明](https://developer.android.com/studio/publish/app-signing#considerations)
-- 1.16.1 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
+- 1.17.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
 
 ## 连接与控制
 
@@ -28,6 +28,8 @@
 - 点顶部设备卡查看详情。只有红色「解除配对」并再次确认才会移除设备。两端在线且 PC 为 0.4.0 及以上时可同步撤销。若离线或电脑端版本较旧，需要在电脑设置中另行解绑。已解绑的电脑不会再接受旧凭据。
 - PC 顶部齿轮进入设置。登录自启仅针对当前 Windows 用户，在托盘启动。防止休眠仅在程序运行时阻止自动睡眠，允许关屏和主动休眠。允许控制仅对绑定设备生效，开启需要手机在线并在电脑确认，关闭将停止控制。
 - 电脑「设置 → 远程开机 → 检测网卡」只读检查所选有线网卡、魔术包、唤醒权限和关机唤醒。基本检查通过且驱动未明确禁用关机唤醒时显示开机码。手机未绑定时在遥控页扫码，已绑定时点顶部卡片再选「扫码配置开机」。开机码仅含 IP 与 MAC，不授予远控权限。主板、固件和断电状态仍影响实际唤醒。
+- 需要登录前确认开机状态时，先配对手机，再在电脑「设置 → 开机连接」确认管理员提示。程序会同时启用登录自启。在 Windows 登录前，打开手机「遥控」，看到「已连接 · 等待 Windows 登录」表示本机已通过认证回应。登录后托盘程序接管。登录前无法查看或操控 Windows 登录画面、使用剪贴板或调用 Codex。该功能无法代替 Windows 登录。
+- 开机连接会将单独的程序副本安装到 Program Files 下的 CodexBox Boot，注册 LocalService 开机任务并为专用和域网络的本地子网开放 UDP 48523。启动任务只使用单独的状态校验密钥，不读取登录口令或用户的配对令牌。一个电脑使用一份开机任务。关闭此开关会请求移除任务、副本和规则，登录自启可另行关闭。解绑使状态密钥失效；重新配对或更改程序位置后请关闭并重开此选项。
 - 首页刷新改用独立动画状态，连续点击不会重复启动。顶栏固定在页面顶部，滚动时与底栏共用玻璃效果和通透度。设置里的「账号管理」暂时沿用添加账号操作。刷新间隔只高亮当前值，浅色、深色和跟随系统之外，Android 12 及以上可选择莫奈取色。选择「玻璃效果 → 液态玻璃」后可同时调整上下栏通透度。开发者模式仍可从关于面板连续轻点五次标题开启。
 
 ## 本版使用说明
@@ -38,18 +40,18 @@
 - 「关闭显示器」会同时加上遮罩，向支持 DDC/CI 的外接屏发送待机指令，保留显卡的桌面输出。显示器是否真正熄屏、显示「无信号」或接受唤醒取决于固件。若不支持，请选「隐私屏保」。使用前先确认显示器已开启 DDC/CI，且能直接操作电源键。
 - 在遥控页再次点亮蓝色的当前选项，或在电脑上按 Ctrl + Alt + F11。电脑端也可点击恢复显示。撤销控制、解绑、退出电脑端或电脑端停止响应超过 6 秒时，独立守护进程会尝试恢复亮屏。电脑重启后不会自动开启隐私显示。若显示器待机后不再响应，请按实体电源键。锁定电脑需要本机登录解锁，关机请先保存工作。点「远程关机」后还要点「继续」和「确认关机」，任意一步返回都不会发送关机指令。
 - 在主页点账号数旁的「重置预测」，按手机时区查看 [RadarUltra 的 Codex 公开预告](https://radarultra.com/zh-hans/codex)、最近重置及近 30 天次数。仅点击时请求公开页面，短暂缓存，不传账号。预告可能延迟，不代表个人额度刷新。页面改版或网络异常时可点「查看来源」。
-- 主页按账号单独向 ChatGPT 的 `/backend-api/me` 请求头像。图片不可用时尝试登录资料的其他候选地址。点击头像或首字母可立即重试，并查看访问受限、缺少头像、加载失败等提示。该资料接口可能因账号权限或服务变更而不可用。图片只从允许的 HTTPS 来源获取，不转发账号登录头。隐私模式下显示编号并跳过头像加载。
+- 主页优先显示内存或应用私有缓存中的 144 像素头像，同一账号同时只请求一次。半小时内复用缩略图，过期后先显示旧图再后台刷新，最长保留使用七天。首次加载优先使用登录资料中的可用链接，手动刷新时向 ChatGPT 的 `/backend-api/me` 请求头像。图片不可用时尝试登录资料的其他候选地址。点击头像或首字母可立即重试，并查看访问受限、缺少头像、加载失败等提示。该资料接口可能因账号权限或服务变更而不可用。图片只从允许的 HTTPS 来源获取，不转发账号登录头。隐私模式下显示编号并跳过头像加载。
 - 在主页「可用重置」中点击对应条目的「重置」，或用「快捷重置」优先选择最早到期的一次。按指定编号重新查询，若已失效即停止。核对账号和到期时间并确认后才提交一次，结果未知时请先刷新核对。服务不返回条目编号时无法单独兑换。
 - 「遥控」已连接且页面可见时约每 3 秒查询一次 Codex 运行状态，包括 Codex.exe 与 OpenAI.Codex 安装包下的 ChatGPT.exe。同名 CLI 也会计入。该状态独立于会话管理，不读取对话或执行任务。
 - 「登录账号」与「模型渠道」独立更新。登录信息来自当前 Windows 用户 CODEX_HOME（默认 ~/.codex）下的[登录缓存](https://developers.openai.com/codex/auth)。ChatGPT 登录及第三方模型渠道可以同时存在。隐私模式隐藏邮箱。系统凭据库、工具覆盖登录文件、未同步的运行时状态等可能导致身份无法确认或过时。
 - 模型渠道参考当前配置和激活的配置档。默认目录下还会只读核对 CC Switch 的当前选择与 Codex 专用接管开关。仅有 custom 名称时不会推断为第三方。若指向本机网关，按该端口的监听进程区分 CC Switch、Magpie、其他网关和未监听。不会发模型请求，不读取请求记录。CC Switch 选择、网关状态和配置只代表渠道线索，代理内部分流、实际模型调用和扣费归属无法据此确认。配对端仅收到登录分类、可用的邮箱和渠道分类，不传服务地址或密钥。
-- 新安装默认 1080p、60 FPS。升级会保留已选的画质与帧率。若之前选了 30 FPS，请在「电脑控制 → 操作 → 画面设置」改成 60 FPS 后点击应用。使用 SIMD JPEG 编码和有界流水线，实际帧率包含采集、网络与手机解码开销。
+- 新安装默认 1080p、60 FPS。升级会保留已选的画质与帧率。若之前选了 30 FPS，请在「电脑控制 → 操作 → 画面设置」改成 60 FPS 后点击应用。串流复用位图缓存，静止时跳过重复编码并补发 4:4:4 高清帧，网络写入阻塞时下调动态画质。静止时显示帧率下降属于预期。使用 SIMD JPEG 编码和有界流水线，实际帧率包含采集、网络与手机解码开销。
 
 ## Codex 会话与 Chat 历史
 
 1. 升级两端后，在 Windows 设置中开启「允许控制」与「允许读取对话」。读取和操作授权加密保存在本机，随配对跨重启生效。关闭读取同时关闭操作，撤销控制或解绑同时撤销两项。打开前确认手机可信，内容可能包含命令、项目路径和私人附件。
 2. 在手机「遥控」点击「Codex 对话管理」。可在「全部 / Cloud / 电脑名」间切换，按项目折叠，点放大镜搜索，点右上角「⋮」筛选项目或查看归档。列表和消息使用分页，打开时加载至最新，本地会话每 3 秒核对新增、改写、结束与删除，列表每 10 秒刷新本机记录。点「⋮ → 刷新」可重新读取。Chat 和归档记录只读。
-3. 本机 Codex 读取当前 Windows 用户 CODEX_HOME 下的 state_5.sqlite、thread_history_1.sqlite 及本地会话日志。普通用户会话跨账号显示。Codex 退出后仍能查看已保存的记录。过滤无对应文件的条目和附属线程，索引落后时补读本地公开事件，超出文件长度则按当前文件恢复。未保存的流式片段和不支持的事件无法显示。已删除、索引缺失、未落盘或不同格式的记录可能无法读取。支持消息、轮次用时、模型和推理设置、命令输出、差异、搜索、上下文压缩及可用的工具摘要。交互界面显示只读记录，无法复现所有动态组件。
+3. 列表从当前 Windows 用户 CODEX_HOME 筛选有效会话。正文优先经过只读的 App Server 连接，按 thread/read、thread/turns/list 和 thread/items/list 分页读取、复核更新。动作时间和模型设置结合本地索引显示。接口不可用时，改读 state_5.sqlite、thread_history_1.sqlite 及本地日志。普通用户会话跨账号显示。Codex 退出后仍能查看已保存的记录。过滤无对应文件的条目和附属线程，索引落后时补读本地公开事件，超出文件长度则按当前文件恢复。未保存的流式片段和不支持的事件无法显示。已删除、索引缺失、未落盘或不同格式的记录可能无法读取。支持消息、轮次用时、模型和推理设置、命令输出、差异、搜索、上下文压缩及可用的工具摘要。交互界面显示只读记录，无法复现所有动态组件。
 4. Chat 使用手机主页中与电脑当前 ChatGPT 登录邮箱和账号 ID 同时匹配的账号，从 ChatGPT 请求当前分支。电脑仅使用 API 登录时只列本地记录。此接口不保证适用于所有登录权限，若受限会单独提示。手机不会把账号令牌发给电脑，模型渠道不参与账号选择。
 5. Markdown、KaTeX 和 Mermaid 随 APK 离线加载。点附件预览本机图片或播放支持的 MP4、WebM 视频，点「保存到手机」下载，期间保持页面打开。Android 10 起使用 Download/CodexBox，更早版本使用应用下载目录。附件按临时编号读取，仅处理可确认的媒体格式。云端附件取决于文件权限及链接可用性。
 
@@ -57,6 +59,8 @@
 
 - 在电脑安装 Codex 桌面版或把 codex.exe 放到 PATH 中。开启「允许控制」和「允许读取对话」，再确认「允许操作 Codex 会话」。授权持续到手动关闭、关闭读取、撤销控制或解绑。
 - 手机进入「遥控 → Codex 对话管理」，点项目旁的编辑图标、底部「问问 Codex」或打开未归档的本机会话。点项目名选择环境，点盾牌选择权限，点模型名选择智能强度或切换模型。麦克风调用系统语音识别，结果填入草稿，由用户发送。新会话可选现有项目，默认使用 Windows 用户目录下的 Codex Box 文件夹。发送第一条消息后创建。输入区可选模型、思考强度及「只读 / 项目内编辑」，默认只读，按钮可中止本次手机发起的生成。
+- 新会话首轮结束后，若桌面版正在运行，将请求 Windows 打开该会话的 [官方深链接](https://learn.chatgpt.com/docs/app/commands)，可能让桌面窗口切换到该对话。依赖 Windows 已注册的 codex 协议，无法强制刷新桌面侧边栏。
+- 续聊保留原会话 ID，先恢复环境，再把模型和权限用于当前轮。检测到原渠道与当前渠道不一致时，确认使用原渠道后再发送。原渠道不可用时，请先在电脑恢复配置。不会自动复制会话或重复发送失败的消息。
 - 使用电脑本机的 [Codex App Server](https://learn.chatgpt.com/docs/app-server) 和当前模型渠道，实际发送会使用该渠道的额度。每条连接同时运行一个任务，支持文本。独立进程与桌面版共享已保存的历史，请避免两边同时操作同一会话。额外提权请求不自动批准，手机断开可能中止生成，请重新查看记录后再发。
 
 ## 控制时同步剪贴板
@@ -97,7 +101,7 @@
 
 开启开关后立即收起面板，释放界面子进程。再次打开时仍可管理连接，此时关闭或最小化窗口会释放面板。普通模式下关闭窗口只会隐藏面板。「收起到托盘」在两种模式下都能立即释放界面。单击托盘图标或再次运行 EXE 可恢复面板。
 
-收起面板会保留后台连接，**也会保留已经允许的远程控制**。要结束连接请暂停服务或从托盘退出。偏好保存在 `%LOCALAPPDATA%\CodexBox\mode`。程序仅在用户开启自启时写入当前用户的启动项，不更改防火墙。
+收起面板会保留后台连接，**也会保留已经允许的远程控制**。要结束连接请暂停服务或从托盘退出。偏好保存在 `%LOCALAPPDATA%\CodexBox\mode`。程序仅在用户开启自启时写入当前用户的启动项，仅单独开启「开机连接」时添加上述限定的防火墙规则。
 
 ## 连接排查
 
@@ -129,13 +133,14 @@ java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckRadar
 java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckPortraits
 ```
 
-- 在已安装 Codex 的 Windows 环境中运行 `python tools/check_agent.py`，通过临时用户目录、真实 Codex App Server、回环模拟模型和实际本机索引验证新建、消息去重、继续和停止。另可用 `cargo test --release --locked update::tests::public_download -- --ignored` 验证公开下载和摘要，不会安装更新。
-- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.8.1/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，验证启动时的自动版本检查。
+- 在已安装 Codex 的 Windows 环境中运行 `python tools/check_agent.py`，通过临时用户目录、真实 Codex App Server、回环模拟模型和实际本机索引验证新建、进程重启、渠道切换、历史跨页、消息去重、继续和停止。另可用 `cargo test --release --locked update::tests::public_download -- --ignored` 验证公开下载和摘要，不会安装更新。
+- 用 `python tools/check_boot.py release/0.9.0/CodexBox.exe` 在本机私有网卡和临时目录验证开机状态握手、非法请求和接管退出。不安装任务或修改防火墙。
+- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.9.0/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，验证启动时的自动版本检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。历史读取和附件分块通过 box/library 传输，会话操作使用 box/agent，box/sound 仅在已授权的视频串流期间可用。
-- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.8.1`。保留 Cargo.lock 和 package-lock.json。
+- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.9.0`。保留 Cargo.lock 和 package-lock.json。
 - 源码包含 PC 源码及基于用户原始 APK 的 Android 扩展与重构建脚本，不含原版完整 Android 工程、原 APK、反编译目录或签名私钥。构建手机端另需 JDK 21、Android SDK 35、build-tools 35.0.0、apktool 2.11.1、Python 3。将 JDK bin 加到 PATH，配置 ANDROID_HOME 和 APKTOOL_JAR。运行 `.\build.ps1 -Apk '原版1.6.4的APK绝对路径'` 生成两端与压缩包。脚本校验输入 APK 和 ZXing 依赖的 SHA-256。 新界面使用 Kotlin 与 Android View，使用 Miuix 的减速和加速曲线。将 KOTLIN_COMPILER_LIB 指向 Gradle 9.2.1 的 lib 目录，默认查找本机 Gradle Wrapper 缓存。构建脚本校验 Miuix 和 AndroidX AAR 的 SHA-256，仅打包所需动效类。
-- 构建 APK 后运行 `python tools/check_binding.py` 和 `python tools/check_clipboard.py`，后者使用内存替身检查文本同步、写入失败重试、敏感标记和焦点切换。`python tools/check_ime.py` 模拟拼音候选、提交和取消。`python tools/check_route.py` 模拟 Wi-Fi 路由选择和屏幕挖孔换边。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1161、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
+- 构建 APK 后运行 `python tools/check_binding.py` 和 `python tools/check_clipboard.py`，后者使用内存替身检查文本同步、写入失败重试、敏感标记和焦点切换。`python tools/check_ime.py` 模拟拼音候选、提交和取消。`python tools/check_route.py` 模拟 Wi-Fi 路由选择和屏幕挖孔换边。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1170、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
 - 今后同签名更新需要妥善保存本机 `.work/android/alpha.jks` 和 `.work/android/local-password`。这是历史构建文件名。请勿随源码或应用分享这两个文件。新工作区首次构建会生成自己的签名。
 - 单独运行 `cargo test --release --locked privacy_across_reconnect -- --ignored` 可用测试管道替代实体显示器，核对真实连接断开、重新握手和恢复显示。
-- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.8.1/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。
+- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.9.0/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。

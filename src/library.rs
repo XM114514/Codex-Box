@@ -81,7 +81,7 @@ fn home() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join(".codex")))
         .filter(|p| p.is_absolute())
 }
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
             if [8, 13, 18, 23].contains(&i) {
@@ -94,6 +94,7 @@ fn valid(id: &str) -> bool {
 fn num(s: &str) -> u64 {
     s.parse().unwrap_or_default()
 }
+mod history;
 mod rollout;
 fn session_file(root: &Path, raw: &str, archived: bool) -> Option<PathBuf> {
     let base = root
@@ -123,6 +124,17 @@ struct Snapshot {
     modified: u128,
 }
 impl Snapshot {
+    fn file_only(file: &File) -> Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            len: meta.len(),
+            modified: meta
+                .modified()?
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos(),
+            ..Default::default()
+        })
+    }
     fn capture(root: &Path, id: &str, file: &File) -> Result<Self> {
         let meta = file.metadata()?;
         let len = meta.len();
@@ -208,6 +220,27 @@ pub fn workspace(id: &str) -> Result<PathBuf> {
     ensure!(cwd.is_absolute() && cwd.is_dir(), "原项目目录不可用");
     Ok(cwd.canonicalize()?)
 }
+pub(crate) fn resume_path(id: &str) -> Result<PathBuf> {
+    workspace(id)?;
+    let root = home().context("未找到 Codex 目录")?;
+    let records = query(
+        root.join("state_5.sqlite"),
+        &format!(
+            "SELECT t.rollout_path FROM threads t WHERE {LOCAL} AND t.attached_thread_parent_id IS NULL AND t.archived=0 AND t.id='{id}'"
+        ),
+    )?;
+    let file = records
+        .first()
+        .and_then(|r| session_file(&root, &r[0], false))
+        .context("记录已不存在")?;
+    ensure!(
+        file.file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.ends_with(id)),
+        "记录编号不一致"
+    );
+    Ok(file)
+}
 fn list(root: &Path, off: u64) -> Result<Value> {
     let rows = query(
         root.join("state_5.sqlite"),
@@ -275,6 +308,7 @@ impl Media {
 }
 #[derive(Default)]
 pub struct Reader {
+    history: history::History,
     selected: String,
     snapshot: Snapshot,
     recovered: Option<Vec<Value>>,
@@ -379,7 +413,12 @@ impl Reader {
         if self.selected != id {
             return Ok(json!({"rewind":0}));
         }
-        let new = Snapshot::capture(root, id, &file)?;
+        let new = Snapshot::capture(root, id, &file).or_else(|_| Snapshot::file_only(&file))?;
+        if self.history.active {
+            let rewind = self.history.refresh(id, &self.snapshot, &new);
+            self.snapshot = new;
+            return Ok(json!({"rewind":rewind}));
+        }
         let rewind = self.snapshot.delta(&new);
         if rewind.is_some() {
             self.snapshot = new;
@@ -395,11 +434,25 @@ impl Reader {
         };
         let cwd = work.as_path();
         if self.selected != id || offset == 0 {
+            let client = self.history.client.take();
             *self = Self {
                 selected: id.into(),
-                snapshot: Snapshot::capture(root, id, &log)?,
+                snapshot: Snapshot::capture(root, id, &log)
+                    .or_else(|_| Snapshot::file_only(&log))?,
                 ..Default::default()
             };
+            self.history.client = client;
+        }
+        if (offset == 0 || self.history.active)
+            && crate::settings::can_read()
+            && (!cfg!(test) || std::env::var_os("CODEXBOX_FIXTURE").is_some())
+        {
+            ensure!(self.history.offset == offset, "expired cursor");
+            match self.api_page(root, id, &mut log, cwd) {
+                Ok(result) => return Ok(result),
+                Err(_) if offset != 0 => return Ok(json!({"restart":true,"items":[]})),
+                _ => {}
+            }
         }
         let start = self.snapshot.projected;
         let end = self.snapshot.len;

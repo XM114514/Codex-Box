@@ -554,11 +554,15 @@ async fn stream_desktop(
         let pending = ticks.map(|_| frames.next()).buffered(depth);
         futures_util::pin_mut!(pending);
         while permitted() {
-            let jpeg = pending.next().await.context("Capture stopped")??;
+            let Some(jpeg) = pending.next().await.context("Capture stopped")?? else {
+                continue;
+            };
             if !permitted() {
                 break;
             }
+            let started = Instant::now();
             timeout(Duration::from_secs(3), sink.send(Message::binary(jpeg))).await??;
+            frames.feedback(started.elapsed(), Duration::from_micros(1_000_000 / fps));
             let mut s = state.lock().unwrap();
             if s.current == id && s.allowed && s.streaming {
                 s.exit.viewed = true;

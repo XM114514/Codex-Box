@@ -124,7 +124,7 @@ public class ImeTest {
 }
 
 sdk = Path(os.environ.get('ANDROID_HOME', 'D:/Program/Code/AndroidSDK'))
-cp = os.pathsep.join(['.work/android/java1161', '.work/deps/json-test.jar', str(sdk/'platforms/android-35/android.jar')])
+cp = os.pathsep.join(['.work/android/java1170', '.work/deps/json-test.jar', str(sdk/'platforms/android-35/android.jar')])
 with TemporaryDirectory(dir='.work') as tmp:
     files = []
     for name, code in stubs.items():

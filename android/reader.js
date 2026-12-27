@@ -239,7 +239,7 @@ async function openThread(row){
   return
  }
  const markers=[]
- let retry=0,modern=false,fromLog=false
+ let retry=0,modern=false,fromLog=false,retryApiAt=0
  function rewind(at){
   const start=markers.findIndex(m=>m.ordinal>=at)
   if(start>=0){
@@ -255,10 +255,11 @@ async function openThread(row){
   do{
    const d=await api(row.cloud?'thread':'open',row.id,latest)
    if(serial!==seq)return
+   if(d.restart)throw Error('会话已变化，重新同步中')
    if(d.removed&&row.waitUntil>Date.now())throw Error('等待电脑保存新会话')
    if(d.removed){$('dismiss').click();load();return}
    modern=modern||d.live===true
-   fromLog=fromLog||d.fallback===true
+   fromLog=fromLog||!d.api&&!row.cloud
    for(const v of d.items){
     const id=v.turn+'|'+(v.key||v.ordinal||'')
     if(v.key&&seen.has(id))continue
@@ -270,7 +271,8 @@ async function openThread(row){
    await new Promise(requestAnimationFrame)
   }while(serial===seq)
   if(serial!==seq)return
-  $('state').textContent=markers.length?(fromLog?'已读取本地记录 · 等待索引同步':'已读取保存的内容'):'暂时没有可读取的消息'
+  if(fromLog)retryApiAt=Date.now()+60000
+  $('state').textContent=markers.length?(fromLog?'离线记录 · 将自动重试':' '):'暂时没有可读取的消息'
   if(follow)scrollTo(0,document.body.scrollHeight);jump()
  }
  async function poll(){
@@ -280,6 +282,7 @@ async function openThread(row){
     const change=retry!=null?{rewind:retry}:modern?await api('check',row.id):{rewind:latest}
     if(serial!==seq)return
     if(change.removed){load();return}
+    if(fromLog&&Date.now()>=retryApiAt)change.rewind=0
     if(Number.isSafeInteger(change.rewind)){
      const y=scrollY,follow=retry===0||innerHeight+y>document.body.scrollHeight-100
      retry=change.rewind
@@ -331,14 +334,10 @@ function select(kind){
   b.classList.toggle('on',kind===b.dataset.filter)
   if(b.dataset.filter==='archive')b.hidden=kind!=='archive'
  }
- $('chat').classList.toggle('current',kind==='cloud')
- $('grid').classList.toggle('current',kind!=='cloud')
  $('projects').value=''
  if(opened)load();else draw()
 }
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>select(b.dataset.filter)
-$('chat').onclick=()=>select('cloud')
-$('grid').onclick=()=>select('all')
 $('heading').onclick=()=>{if(opened?.project){$('projects').value=opened.project;load()}else if(opened)load()}
 function fresh(project,choice=false){
  openThread({id:'',title:'新建会话',fresh:true,project})
@@ -401,7 +400,7 @@ new ResizeObserver(()=>{
 function compose(row,serial){
  const send=$('send'),input=$('input'),models=$('model'),level=$('effort'),notice=$('statusLine'),work=$('work')
  const policy=$('policy')
- let list=[],running=false,ready=false,submitting=false,nonce='',sent='',finished=false,occupied=false
+ let routeRetry=false,list=[],running=false,ready=false,submitting=false,nonce='',sent='',finished=false,occupied=false
  const saved=selections.get(row.id)
  const follow=el('div',null,'liveText')
  $('state').before(follow)
@@ -454,6 +453,7 @@ function compose(row,serial){
    if(saved?.model===models.value&&[...level.options].some(v=>v.value===saved.effort))level.value=saved.effort
   }
   if(d.denied||d.error&&!d.models){notice.textContent=d.error;ready=false;submitting=false;paint();return}
+  if(d.error&&typeof d.requested==='string'&&d.requested!==row.id&&d.id!==row.id)d={...d,error:''}
   ready=list.length>0&&!d.loading
   if(nonce&&d.nonce===nonce&&!d.busy){
    submitting=false;nonce=''
@@ -466,6 +466,7 @@ function compose(row,serial){
     }
    }
   }
+  routeRetry=d.differentRoute===true&&d.requested===row.id
   const mine=d.id===row.id
   occupied=!mine&&d.running
   if(running&&!d.running&&mine)finished=true
@@ -489,20 +490,28 @@ function compose(row,serial){
   }catch(e){if(serial===seq)notice.textContent=e.message}
   if(serial===seq)composerClock=setTimeout(tick,submitting||running||!channel?520:2300)
  }
- send.onclick=async()=>{
+ async function submit(originalRoute=false){
   if(send.disabled||serial!==seq)return
+  if(routeRetry&&!running&&!originalRoute){
+   const confirm=menu('使用原模型渠道继续？','sheet')
+   confirm.append(el('p','这会使用原渠道的账号或 API 额度。也可以在电脑切换渠道后再试。'))
+   confirm.append(item('使用原渠道发送',()=>submit(true),'pc'))
+   confirm.append(item('取消',closeMenu,'back'))
+   return
+  }
   const text=input.value.trim()
   if(!running&&new TextEncoder().encode(text).length>12000){notice.textContent='消息过长，请分段发送';return}
   submitting=true;paint()
   sent=running?'':text;nonce=Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16).padStart(8,'0')).join('')
-  const params=running?{op:'stop',id:row.id,nonce}:{op:'send',id:row.id,project:work.value,text,permission:policy.value,effort:level.value,model:models.value,nonce}
+  const params=running?{op:'stop',id:row.id,nonce}:{op:'send',id:row.id,originalRoute,project:work.value,text,permission:policy.value,effort:level.value,model:models.value,nonce}
   try{
    const d=await ask(params)
    if(serial!==seq)return
-   if(d.error){submitting=false;nonce='';notice.textContent=d.error;paint();return}
+   if(d.error){routeRetry=d.differentRoute===true&&d.requested===row.id;submitting=false;nonce='';notice.textContent=d.error;paint();return}
    show(d)
   }catch(e){if(serial===seq){notice.textContent=e.message;submitting=false;paint()}}
  }
+ send.onclick=()=>submit()
  tick()
 }
 load()

@@ -30,6 +30,8 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
         "toggle"
             | "renew"
             | "unpair"
+            | "boot-on"
+            | "boot-off"
             | "auto-on"
             | "agent-on"
             | "agent-off"

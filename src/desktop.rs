@@ -1,10 +1,13 @@
 //! On-demand primary monitor stream. No files, hooks, clipboard or background capture.
-use anyhow::bail;
 use anyhow::{Result, ensure};
 use jpeg_encoder::{ColorType, Encoder};
 use serde_json::Value;
 use std::ptr::null_mut;
-use std::time::Duration;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
+use std::time::{Duration, Instant};
 use tokio::{
     sync::{mpsc, oneshot},
     time::timeout,
@@ -69,9 +72,9 @@ unsafe fn paint_cursor(dc: HDC, w: i32, h: i32, sw: i32, sh: i32) {
         }
     }
 }
-fn jpeg(data: &[u8], w: i32, h: i32) -> Result<Vec<u8>> {
+fn jpeg(data: &[u8], w: i32, h: i32, quality: u8) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(160_000);
-    Encoder::new(&mut out, 74).encode(data, w as u16, h as u16, ColorType::Bgra)?;
+    Encoder::new(&mut out, quality).encode(data, w as u16, h as u16, ColorType::Bgra)?;
     // Keep high-detail 4K frames within the Android transport limit.
     if out.len() > 4194304 {
         out.clear();
@@ -81,75 +84,93 @@ fn jpeg(data: &[u8], w: i32, h: i32) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-#[cfg(not(test))]
-fn capture(limit: u32) -> Result<RawFrame> {
-    // GDI handles must stay on their creating thread. Copy the pixels before releasing them.
-    unsafe {
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let sh = GetSystemMetrics(SM_CYSCREEN);
-        let screen = GetDC(null_mut());
-        ensure!(!screen.is_null(), "No screen DC");
-        let result = copy_frame(screen, sw, sh, limit);
-        ReleaseDC(null_mut(), screen);
-        result
+// The bitmap and memory DC belong to the capture thread for its entire lifetime.
+// Resizes allocate a fresh DIB. No GDI pointer ever reaches an encoder thread.
+struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    original: HGDIOBJ,
+    pixels: *const u8,
+    w: i32,
+    h: i32,
+}
+impl Surface {
+    fn new(screen: HDC, w: i32, h: i32) -> Result<Self> {
+        unsafe {
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            };
+            let dc = CreateCompatibleDC(screen);
+            ensure!(!dc.is_null(), "No memory DC");
+            let mut pixels = null_mut();
+            let bitmap =
+                CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
+            let original = if bitmap.is_null() {
+                null_mut()
+            } else {
+                SelectObject(dc, bitmap)
+            };
+            let surface = Self {
+                dc,
+                bitmap,
+                original,
+                pixels: pixels.cast(),
+                w,
+                h,
+            };
+            ensure!(
+                !original.is_null() && !pixels.is_null(),
+                "DIB not available"
+            );
+            Ok(surface)
+        }
+    }
+    fn read(&mut self, screen: HDC, sw: i32, sh: i32) -> Result<&[u8]> {
+        unsafe {
+            let (w, h, dc) = (self.w, self.h, self.dc);
+            let ok = if (w, h) == (sw, sh) {
+                BitBlt(dc, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT)
+            } else {
+                SetStretchBltMode(dc, COLORONCOLOR);
+                StretchBlt(dc, 0, 0, w, h, screen, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT)
+            };
+            ensure!(ok != 0, "Screen unavailable");
+            #[cfg(not(test))]
+            paint_cursor(dc, w, h, sw, sh);
+            ensure!(GdiFlush() != 0, "Flush failed");
+            Ok(std::slice::from_raw_parts(
+                self.pixels,
+                (w * h * 4) as usize,
+            ))
+        }
     }
 }
-
-// Keep the caller's source DC alive throughout the copy. Neither the test nor
-// production code stores screen data after the corresponding JPEG is delivered.
-type RawFrame = (Vec<u8>, i32, i32);
-fn copy_frame(screen: HDC, sw: i32, sh: i32, limit: u32) -> Result<RawFrame> {
-    unsafe {
-        let (w, h) = dimensions(sw, sh, limit)?;
-        let mut info = BITMAPINFO::default();
-        info.bmiHeader = BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB,
-            ..Default::default()
-        };
-        let mem = CreateCompatibleDC(screen);
-        let mut pixels = null_mut();
-        let bmp = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &mut pixels, null_mut(), 0);
-        let rgb = if !mem.is_null() && !bmp.is_null() && !pixels.is_null() {
-            let old = SelectObject(mem, bmp);
-            let ok = !old.is_null()
-                && (if w == sw && h == sh {
-                    BitBlt(mem, 0, 0, w, h, screen, 0, 0, SRCCOPY | CAPTUREBLT)
-                } else {
-                    SetStretchBltMode(mem, COLORONCOLOR);
-                    StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, SRCCOPY | CAPTUREBLT)
-                }) != 0
-                && GdiFlush() != 0;
-            #[cfg(not(test))]
-            if ok {
-                paint_cursor(mem, w, h, sw, sh);
-                GdiFlush();
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.original.is_null() {
+                SelectObject(self.dc, self.original);
             }
-            let bytes = ok.then(|| {
-                std::slice::from_raw_parts(pixels.cast::<u8>(), (w * h * 4) as usize).to_vec()
-            });
-            if !old.is_null() {
-                SelectObject(mem, old);
+            DeleteDC(self.dc);
+            if !self.bitmap.is_null() {
+                DeleteObject(self.bitmap);
             }
-            bytes
-        } else {
-            None
-        };
-        if !mem.is_null() {
-            DeleteDC(mem);
         }
-        if !bmp.is_null() {
-            DeleteObject(bmp);
-        }
-        let Some(data) = rgb else {
-            bail!("Screen unavailable")
-        };
-        Ok((data, w, h))
     }
+}
+#[cfg(test)]
+type RawFrame = (Vec<u8>, i32, i32);
+#[cfg(test)]
+fn copy_frame(dc: HDC, sw: i32, sh: i32, limit: u32) -> Result<RawFrame> {
+    let (w, h) = dimensions(sw, sh, limit)?;
+    Ok((Surface::new(dc, w, h)?.read(dc, sw, sh)?.to_vec(), w, h))
 }
 #[cfg(test)]
 fn capture(limit: u32) -> Result<RawFrame> {
@@ -188,6 +209,12 @@ fn capture(limit: u32) -> Result<RawFrame> {
                         data
                     });
                     pixels.copy_from_slice(card);
+                    static FRAME: std::sync::atomic::AtomicU32 =
+                        std::sync::atomic::AtomicU32::new(0);
+                    let x = (FRAME.fetch_add(1, Ordering::Relaxed) % 1840) as usize;
+                    for line in 80..115 {
+                        pixels[(line * 1920 + x) * 4..(line * 1920 + x + 64) * 4].fill(255);
+                    }
                 }
                 (pixels, width, height)
             })
@@ -205,32 +232,115 @@ fn capture(limit: u32) -> Result<RawFrame> {
     }
 }
 
-// GDI stays on one thread. Only the owned pixels cross to the bounded encoder pipeline.
+type Shot = Option<(Arc<Vec<u8>>, i32, i32, u8)>;
+#[derive(Default)]
+struct Filter {
+    last: Arc<Vec<u8>>,
+    spare: Vec<u8>,
+    size: (i32, i32),
+    changed: Option<Instant>,
+    sent: Option<Instant>,
+    sharp: bool,
+}
+impl Filter {
+    fn sample(&mut self, pixels: &[u8], w: i32, h: i32, now: Instant, motion: u8) -> Shot {
+        let same = self.size == (w, h) && self.last.as_slice() == pixels;
+        if same {
+            if self.sharp
+                && self
+                    .sent
+                    .is_some_and(|at| now.duration_since(at) < Duration::from_secs(2))
+            {
+                return None;
+            }
+            if self
+                .changed
+                .is_some_and(|at| now.duration_since(at) < Duration::from_millis(160))
+            {
+                return None;
+            }
+        } else {
+            self.spare.clear();
+            self.spare.extend_from_slice(pixels);
+            let next = Arc::new(std::mem::take(&mut self.spare));
+            self.spare =
+                Arc::try_unwrap(std::mem::replace(&mut self.last, next)).unwrap_or_default();
+            self.size = (w, h);
+            self.changed = Some(now);
+        }
+        self.sharp = same;
+        self.sent = Some(now);
+        // jpeg-encoder switches to 4:4:4 at quality 90. Spend the extra bandwidth only after motion stops.
+        Some((self.last.clone(), w, h, if same { 91 } else { motion }))
+    }
+    #[cfg(not(test))]
+    fn grab(&mut self, surface: &mut Option<Surface>, limit: u32, quality: u8) -> Result<Shot> {
+        unsafe {
+            let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            let (w, h) = dimensions(sw, sh, limit)?;
+            let dc = GetDC(null_mut());
+            ensure!(!dc.is_null(), "No screen DC");
+            let result = (|| {
+                if surface.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
+                    *surface = Some(Surface::new(dc, w, h)?);
+                }
+                let data = surface.as_mut().unwrap().read(dc, sw, sh)?;
+                Ok(self.sample(data, w, h, Instant::now(), quality))
+            })();
+            ReleaseDC(null_mut(), dc);
+            result
+        }
+    }
+}
 pub struct Frames {
-    request: mpsc::Sender<oneshot::Sender<Result<RawFrame>>>,
+    request: mpsc::Sender<oneshot::Sender<Result<Shot>>>,
+    quality: Arc<AtomicU8>,
 }
 impl Frames {
     pub fn start(limit: u32) -> Result<Self> {
-        let (request, mut rx) = mpsc::channel::<oneshot::Sender<Result<RawFrame>>>(1);
+        let (request, mut rx) = mpsc::channel::<oneshot::Sender<Result<Shot>>>(1);
+        let quality = Arc::new(AtomicU8::new(80));
+        let motion = quality.clone();
         std::thread::Builder::new()
             .name("Box capture".into())
             .spawn(move || {
+                let mut filter = Filter::default();
+                #[cfg(not(test))]
+                let mut surface = None;
                 while let Some(reply) = rx.blocking_recv() {
-                    if !reply.is_closed() {
-                        let _ = reply.send(capture(limit));
+                    if reply.is_closed() {
+                        continue;
                     }
+                    let q = motion.load(Ordering::Relaxed);
+                    #[cfg(not(test))]
+                    let frame = filter.grab(&mut surface, limit, q);
+                    #[cfg(test)]
+                    let frame =
+                        capture(limit).map(|(p, w, h)| filter.sample(&p, w, h, Instant::now(), q));
+                    let _ = reply.send(frame);
                 }
             })?;
-        Ok(Self { request })
+        Ok(Self { request, quality })
     }
-    pub async fn next(&self) -> Result<Vec<u8>> {
+    pub fn feedback(&self, elapsed: Duration, budget: Duration) {
+        let q = self.quality.load(Ordering::Relaxed);
+        if elapsed > budget {
+            self.quality
+                .store(q.saturating_sub(6).max(56), Ordering::Relaxed);
+        } else if elapsed < budget / 2 && q < 80 {
+            self.quality.store(q + 1, Ordering::Relaxed);
+        }
+    }
+    pub async fn next(&self) -> Result<Option<Vec<u8>>> {
         let (tx, rx) = oneshot::channel();
         self.request
             .send(tx)
             .await
             .map_err(|_| anyhow::anyhow!("No capture worker"))?;
-        let (data, w, h) = timeout(Duration::from_secs(4), rx).await???;
-        tokio::task::spawn_blocking(move || jpeg(&data, w, h)).await?
+        let Some((data, w, h, q)) = timeout(Duration::from_secs(4), rx).await??? else {
+            return Ok(None);
+        };
+        tokio::task::spawn_blocking(move || jpeg(&data, w, h, q).map(Some)).await?
     }
 }
 
@@ -501,9 +611,32 @@ mod tests {
         assert!(input.parse(&json!({"seq":10,"type":"exec"})).is_none());
     }
     #[test]
+    fn still_frame_refresh() {
+        let mut f = Filter::default();
+        let t = Instant::now();
+        let data = [1; 256];
+        assert_eq!(f.sample(&data, 8, 8, t, 80).unwrap().3, 80);
+        let mut sent = 1;
+        for i in 1..300 {
+            if let Some((_, _, _, q)) =
+                f.sample(&data, 8, 8, t + Duration::from_millis(i * 1000 / 60), 80)
+            {
+                assert_eq!(q, 91);
+                sent += 1;
+            }
+        }
+        assert_eq!(sent, 4);
+        let mut cursor = data;
+        cursor[255] = 42;
+        assert!(
+            f.sample(&cursor, 8, 8, t + Duration::from_secs(5), 80)
+                .is_some()
+        );
+    }
+    #[test]
     fn offscreen_gdi_to_jpeg() {
         let (pixels, w, h) = capture(320).unwrap();
-        let data = jpeg(&pixels, w, h).unwrap();
+        let data = jpeg(&pixels, w, h, 80).unwrap();
         assert_eq!(&data[..2], &[0xff, 0xd8]);
         let at = data.windows(2).position(|b| b == [0xff, 0xc0]).unwrap();
         assert_eq!(&data[at + 5..at + 9], &[0, 180, 1, 64]);
