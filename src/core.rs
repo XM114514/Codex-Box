@@ -111,7 +111,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
             "restore-display" => {
                 let _ = crate::privacy::action("normal", true);
             }
-            "boot-on" | "boot-off" => crate::boot::setup(&action),
+            "boot-on" | "boot-phone" | "boot-install" | "boot-off" => crate::boot::setup(&action),
             "auto-on" | "auto-off" => crate::settings::startup(&action),
             "sleep-on" | "sleep-off" => power.set(action == "sleep-on"),
             "wake-check" => {

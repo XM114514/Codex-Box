@@ -28,7 +28,6 @@ final class DeviceCard {
             top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
             top.addView(text(a,"设备信息  ›",14,BLUE,true));card.addView(top);
             TextView connection=row(a,card,"连接状态",ready?"已连接":Link.paused()?"已暂停":"等待电脑上线",ready?0xff16ab82:ink);
-            if(!ready&&!Link.paused())BootLink.watch(a,connection);
             Link.status(row(a,card,"Codex","未连接电脑",ink),
                 row(a,card,"登录账号","—",ink),row(a,card,"模型渠道","—",ink));
             card.setOnClickListener(v->details(a));
@@ -43,6 +42,12 @@ final class DeviceCard {
             }
             TextView action=pill(a,Link.paused()?"连接电脑":"取消连接",Link.paused()?BLUE:0x168190ab,Link.paused()?0xffffffff:BLUE);
             action.setOnClickListener(v->{if(Link.paused())Link.resume(a);else Link.pause(a);});
+            if(!ready&&!Link.paused()){
+                TextView login=pill(a,"进入 Windows 登录画面",BLUE,0xffffffff);
+                login.setVisibility(View.GONE);
+                add(a,card,login,16);
+                BootLink.watch(a,connection,login);
+            }
             add(a,card,action,18);
         }
         if(!ready&&!bound){

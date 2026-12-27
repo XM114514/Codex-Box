@@ -1,4 +1,4 @@
-# Codex Box · Windows 0.9.0 / Android 1.17.0
+# Codex Box · Windows 0.10.0 / Android 1.18.0
 
 [项目概述与需求进度](https://github.com/XM114514/Codex-Box/blob/main/md/项目概述.md) · [开发同步规则](https://github.com/XM114514/Codex-Box/blob/main/AGENTS.md) · [GitHub 公开仓库](https://github.com/XM114514/Codex-Box)
 
@@ -6,11 +6,11 @@
 
 ## 安装前
 
-- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.9.0)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
+- [下载 Windows、Android 和 SHA-256 校验清单](https://github.com/XM114514/Codex-Box/releases/tag/v0.10.0)。仓库已公开。旧安卓端如果没配置过更新权限，可直接下载 APK 覆盖同签名旧版。
 - 运行 `CodexBox.exe` 需要 Windows 10/11 x64 和 Microsoft Edge WebView2。无需管理员权限。若之前的版本还在托盘，建议先通过它的「退出」菜单关闭，避免同时显示两个托盘入口。
-- 手机安装 `CodexBox-1.17.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 26。请使用这版连接 Windows 0.9.0。
+- 手机安装 `CodexBox-1.18.0.apk`，应用名为 Codex Box，包名为 `cn.elaina.codexbox`，版本号 27。请使用这版连接 Windows 0.10.0。
 - **请先保护原版数据。** 本机新签名与最初的 1.6.4 不同，Android 无法直接覆盖同包名、不同签名的应用。若需保留原版数据，请先保留原安装并使用原签名密钥重新签包。没有原密钥时，先在旧应用中导出可导出的数据，记录唤醒配置，确认账号可重新登录、可接受其余本地数据丢失后，再卸载原版并安装新版。旧的 `.alpha` 测试包可共存，数据相互独立。本工具不会自动卸载任何应用。[Android 签名说明](https://developer.android.com/studio/publish/app-signing#considerations)
-- 1.17.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
+- 1.18.0 的本地签名证书 SHA-256 为 `2ed6bc7d17d9f6c705064e6be32b8044571db1dd7230dd07b73dac6fb0e6d278`。这是 APK 的安装签名。电脑配对使用独立的连接证书，配对成功后会在本机保存连接身份。
 
 ## 连接与控制
 
@@ -28,9 +28,22 @@
 - 点顶部设备卡查看详情。只有红色「解除配对」并再次确认才会移除设备。两端在线且 PC 为 0.4.0 及以上时可同步撤销。若离线或电脑端版本较旧，需要在电脑设置中另行解绑。已解绑的电脑不会再接受旧凭据。
 - PC 顶部齿轮进入设置。登录自启仅针对当前 Windows 用户，在托盘启动。防止休眠仅在程序运行时阻止自动睡眠，允许关屏和主动休眠。允许控制仅对绑定设备生效，开启需要手机在线并在电脑确认，关闭将停止控制。
 - 电脑「设置 → 远程开机 → 检测网卡」只读检查所选有线网卡、魔术包、唤醒权限和关机唤醒。基本检查通过且驱动未明确禁用关机唤醒时显示开机码。手机未绑定时在遥控页扫码，已绑定时点顶部卡片再选「扫码配置开机」。开机码仅含 IP 与 MAC，不授予远控权限。主板、固件和断电状态仍影响实际唤醒。
-- 需要登录前确认开机状态时，先配对手机，再在电脑「设置 → 开机连接」确认管理员提示。程序会同时启用登录自启。在 Windows 登录前，打开手机「遥控」，看到「已连接 · 等待 Windows 登录」表示本机已通过认证回应。登录后托盘程序接管。登录前无法查看或操控 Windows 登录画面、使用剪贴板或调用 Codex。该功能无法代替 Windows 登录。
-- 开机连接会将单独的程序副本安装到 Program Files 下的 CodexBox Boot，注册 LocalService 开机任务并为专用和域网络的本地子网开放 UDP 48523。启动任务只使用单独的状态校验密钥，不读取登录口令或用户的配对令牌。一个电脑使用一份开机任务。关闭此开关会请求移除任务、副本和规则，登录自启可另行关闭。解绑使状态密钥失效；重新配对或更改程序位置后请关闭并重开此选项。
+- 在 Windows 尚未登录时使用「开机连接」需要单独授权，见下文。登录后的日常远控不依赖额外服务。
 - 首页刷新改用独立动画状态，连续点击不会重复启动。顶栏固定在页面顶部，滚动时与底栏共用玻璃效果和通透度。设置里的「账号管理」暂时沿用添加账号操作。刷新间隔只高亮当前值，浅色、深色和跟随系统之外，Android 12 及以上可选择莫奈取色。选择「玻璃效果 → 液态玻璃」后可同时调整上下栏通透度。开发者模式仍可从关于面板连续轻点五次标题开启。
+
+## 开机后在手机上登录 Windows
+
+适用于同一局域网内的一台电脑和已配对手机。Codex Box 内嵌 [noVNC](https://github.com/novnc/noVNC/tree/v1.7.0)，通过本机 [TightVNC Server 的 Windows 服务模式](https://www.tightvnc.com/doc/win/TightVNC_for_Windows-Installation_and_Getting_Started.pdf) 共享实体屏幕。现场的人也能看到屏幕和操作。仅在自己的电脑和可信网络启用。
+
+1. 更新电脑和手机，保留原配对。电脑「设置」里开启「允许控制」。0.9.0 的旧任务只有在线状态，需要关闭一次，再打开「开机连接」单独授权。
+2. 首次配置点「打开官方安装向导」。程序从厂商下载 TightVNC 2.8.91 x64，并按 [Microsoft WinGet 清单](https://github.com/microsoft/winget-pkgs/blob/master/manifests/g/GlavSoft/TightVNC/2.8.91/GlavSoft.TightVNC.installer.yaml) 校验。下载不通时可从[厂商下载页](https://www.tightvnc.com/download.php)获取同版 64 位 MSI，在弹出的文件框中选择。安装只需 Server，注册为自动服务，不添加 VNC 防火墙例外，设置独立的主访问密码和管理密码。VNC 访问密码使用 8 位随机 ASCII 字符，请勿复用系统密码。已装服务可直接核对配置。
+3. 在 TightVNC 的服务配置中确认开启 VNC 密码认证、允许本机回环且只允许回环、关闭 HTTP 查看器。仅在本机 127.0.0.1 的 5900 端口提供服务，不向路由器映射端口。建议关闭文件传输。仅查看密码不能操作键鼠。
+4. 回到电脑「开机连接」点「检测并启用」，确认管理员提示。默认只允许专用和域网络的本地子网。如可信家庭网络被标为公用，可单独勾选当前配对手机 IP。手机 IP 改变后需重新配置。不要在公共热点上开启。
+5. 下次电脑开机且网络就绪后，在手机打开「遥控 → 进入 Windows 登录画面」，先输入单独的 VNC 访问密码。点开远端锁屏，点选 **Windows 自己的登录框**，用「键盘」和「回车」登录。可放大拖动，其他键盘布局可用 Windows 辅助功能里的屏幕键盘。Ctrl + Alt + Del 受系统策略及服务支持限制。登录相同的 Windows 用户后，等待托盘程序上线，手机会尝试切回普通控制。若未切换，可回到「遥控 → 电脑控制」。
+
+开机任务以 LocalService 运行独立副本，使用与日常控制隔离的配对派生密钥。UDP 48523 认证发现，TCP 48524 使用临时证书与配对校验，单次引导最多 5 分钟。仅允许已登记的本机服务及需要密码的 RFB 3.8 连接。登录前不启用 Codex、剪贴板和音频。手机退出查看器或转后台会断开引导。程序不保存 VNC 或 Windows 密码。无法用于 BIOS、BitLocker 启动前解锁、无网络阶段或登录后锁屏重连。
+
+关闭「开机连接」会先撤销密钥，再请求清理开机任务、程序副本和相关规则。「允许控制」关闭或电脑解绑也会撤销密钥。单独安装的 TightVNC 服务仍由电脑所有者管理，不再需要时可从 Windows「已安装的应用」卸载。登录自启可另行关闭。更换安装位置后重新配置开机连接。
 
 ## 本版使用说明
 
@@ -135,13 +148,13 @@ java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckPortrai
 
 - 在已安装 Codex 的 Windows 环境中运行 `python tools/check_agent.py`，通过临时用户目录、真实 Codex App Server、回环模拟模型和实际本机索引验证新建、进程重启、渠道切换、历史跨页、消息去重、继续和停止。另可用 `cargo test --release --locked update::tests::public_download -- --ignored` 验证公开下载和摘要，不会安装更新。
 - 构建 APK 后运行 `python tools/check_avatar_cache.py`，核对同一账号重复绑定、重开命中、过期刷新和隐藏模式。测试使用临时目录和头像数据替身。
-- 用 `python tools/check_boot.py release/0.9.0/CodexBox.exe` 在本机私有网卡和临时目录验证开机状态握手、非法请求和接管退出。不安装任务或修改防火墙。
-- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.9.0/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，验证启动时的自动版本检查。
+- 用 `python tools/check_boot.py release/0.10.0/CodexBox.exe` 在本机私有网卡和临时目录验证两代开机握手、TLS 指纹、非法请求和接管退出。用 python tools/check_console.py 检查离线控制台渲染与按键。不安装任务或修改防火墙。
+- 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.10.0/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，验证启动时的自动版本检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。历史读取和附件分块通过 box/library 传输，会话操作使用 box/agent，box/sound 仅在已授权的视频串流期间可用。
-- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.9.0`。保留 Cargo.lock 和 package-lock.json。
+- Windows 构建使用 Rust MSVC、Visual Studio C++ Build Tools、Windows SDK、Node.js 22.12+ 和 npm。在源码目录运行 `.\build.ps1`。输出在 `release\0.10.0`。保留 Cargo.lock 和 package-lock.json。
 - 源码包含 PC 源码及基于用户原始 APK 的 Android 扩展与重构建脚本，不含原版完整 Android 工程、原 APK、反编译目录或签名私钥。构建手机端另需 JDK 21、Android SDK 35、build-tools 35.0.0、apktool 2.11.1、Python 3。将 JDK bin 加到 PATH，配置 ANDROID_HOME 和 APKTOOL_JAR。运行 `.\build.ps1 -Apk '原版1.6.4的APK绝对路径'` 生成两端与压缩包。脚本校验输入 APK 和 ZXing 依赖的 SHA-256。 新界面使用 Kotlin 与 Android View，使用 Miuix 的减速和加速曲线。将 KOTLIN_COMPILER_LIB 指向 Gradle 9.2.1 的 lib 目录，默认查找本机 Gradle Wrapper 缓存。构建脚本校验 Miuix 和 AndroidX AAR 的 SHA-256，仅打包所需动效类。
-- 构建 APK 后运行 `python tools/check_binding.py` 和 `python tools/check_clipboard.py`，后者使用内存替身检查文本同步、写入失败重试、敏感标记和焦点切换。`python tools/check_ime.py` 模拟拼音候选、提交和取消。`python tools/check_route.py` 模拟 Wi-Fi 路由选择和屏幕挖孔换边。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1170、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
+- 构建 APK 后运行 `python tools/check_binding.py` 和 `python tools/check_clipboard.py`，后者使用内存替身检查文本同步、写入失败重试、敏感标记和焦点切换。`python tools/check_ime.py` 模拟拼音候选、提交和取消。`python tools/check_route.py` 模拟 Wi-Fi 路由选择和屏幕挖孔换边。可将 tools/CheckMobile.java 编译到临时目录，加入 .work/android/java1180、Android 35 的 android.jar 及 kotlin-stdlib-2.2.20.jar 后，用 java -ea 运行 box.mobile.CheckMobile，覆盖更新提醒、模式切换和动效。
 - 今后同签名更新需要妥善保存本机 `.work/android/alpha.jks` 和 `.work/android/local-password`。这是历史构建文件名。请勿随源码或应用分享这两个文件。新工作区首次构建会生成自己的签名。
 - 单独运行 `cargo test --release --locked privacy_across_reconnect -- --ignored` 可用测试管道替代实体显示器，核对真实连接断开、重新握手和恢复显示。
-- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.9.0/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。
+- `cargo test --release --locked` 使用内存测试图和模拟输入，验证 GDI、JPEG、鉴权、心跳和撤销等。Python 测试需要 Playwright、Edge、psutil 和 websockets。运行 `python tools/check_ui.py` 检查界面。用 JDK 21 编译 `android/Wake.java`、`android/PairCode.java` 与 `tools/CheckQr.java`，以 ZXing 3.5.3 解码 output/playwright 目录中的 qr.png、zoom.png 和 wake.png。关闭同版本实例后运行 `python tools/check_desktop.py release/0.10.0/CodexBox.exe`，以临时配置和本机模拟手机验证窗口、连接、授权和撤销。自动测试不会向正在使用的桌面注入输入，也不能替代手机相机与跨设备实测。

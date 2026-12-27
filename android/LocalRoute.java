@@ -32,6 +32,10 @@ public final class LocalRoute {
             return b.getClass().getMethod("build").invoke(b);
         }catch(Exception ignored){return client;}
     }
+    static java.net.Socket openConsole()throws java.io.IOException{
+        Network n=network(Link.owner());
+        return n==null?new java.net.Socket(java.net.Proxy.NO_PROXY):n.getSocketFactory().createSocket();
+    }
     static void discovery(DatagramSocket socket){
         Network n=network(Link.owner());
         if(n!=null)try{n.bindSocket(socket);}catch(Exception ignored){}

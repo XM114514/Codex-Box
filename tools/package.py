@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from hashlib import sha256
 import shutil
 base=Path(__file__).resolve().parents[1]
-out=base/'release'/'0.9.0'
+out=base/'release'/'0.10.0'
 out.mkdir(parents=True,exist_ok=True)
 shutil.copyfile(base/'THIRD-PARTY.txt',out/'THIRD-PARTY.txt')
 shutil.copyfile(base/'README.md',out/'README.md')
@@ -22,8 +22,8 @@ source=[base/p for p in ['.gitignore','Cargo.toml','Cargo.lock','build.rs','buil
 source.extend(base/p for p in ['.gitattributes','AGENTS.md','md/项目概述.md','.github/workflows/release.yml','.github/workflows/mobile-smoke.yml'])
 for folder,ext in [('src',['.rs','.cpp']),('icons',['.png','.ico','.rgba']),('android',['.kt','.java','.py','.js','.css','.html','.mjs']),('tools',['.py','.ps1','.java']),('ui',['.css','.tsx','.ts'])]:
     source.extend(p for p in (base/folder).rglob('*') if p.suffix in ext and p.is_file())
-s=archive('CodexBox-0.9.0-source.zip',source,base)
-files=[out/'CodexBox.exe',out/'CodexBox-1.17.0.apk',out/'README.md',out/'THIRD-PARTY.txt']
+s=archive('CodexBox-0.10.0-source.zip',source,base)
+files=[out/'CodexBox.exe',out/'CodexBox-1.18.0.apk',out/'README.md',out/'THIRD-PARTY.txt']
 assert files[0].read_bytes()==(base/'target/release/CodexBox.exe').read_bytes()
-b=archive('CodexBox-0.9.0.zip',files,out)
+b=archive('CodexBox-0.10.0.zip',files,out)
 (out/'SHA256SUMS.txt').write_text(''.join(sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in files+[b,s]),encoding='utf-8')

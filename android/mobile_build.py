@@ -106,7 +106,7 @@ def compile_ui(root, android, zxing, build, run):
         ('easing','https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.8.3/animation-core-android-1.8.3.aar',
          '24a964ca12d87a5e0cb15a084ec80a7da5588e49ed2a7195c4a640916bc08917',
          ['androidx/compose/animation/core/Easing.class'])]
-    classes = build / 'java1170'
+    classes = build / 'java1180'
     if classes.exists():
         if classes.resolve().parent != build.resolve() or classes.is_symlink():
             raise ValueError('Unexpected class output path')

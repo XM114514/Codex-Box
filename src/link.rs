@@ -403,6 +403,7 @@ impl Service {
             }
         } else {
             s.revoke_desktop();
+            crate::boot::forget();
             let _ = crate::privacy::action("normal", true);
             crate::settings::reading(false);
             s.note = "已撤销此手机的控制权限".into();

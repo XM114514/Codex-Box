@@ -15,7 +15,7 @@ type Status={privacy?:string;settings?:{boot?:{enabled?:boolean;busy?:boolean;er
  fingerprint:string;connectionId:string;desktopAllowed:boolean;clipboard?:boolean;streaming:boolean;running:boolean;online:boolean;bound?:string;address:string;pin:string;code:string;seconds:number;
  note:string;latency?:number;uptime:number;checks:number;discovering:boolean;error:string
 }}
-type Popup="dev"|"agent"|"update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
+type Popup="boot"|"dev"|"agent"|"update"|"qr"|`desktop-on ${string}`|"help"|"renew"|"toggle"|`nic ${string}`|null
 function command(action:string){return invoke("control",{action})}
 function clock(n:number){return [Math.floor(n/60),n%60].map(x=>String(x).padStart(2,"0")).join(":")}
 function CopyButton({text}:{text:string}){
@@ -25,6 +25,7 @@ function CopyButton({text}:{text:string}){
 function App(){
  const taps=React.useRef<number[]>([])
  const [token,changeToken]=useState("")
+ const [phoneOnly,allowPhone]=useState(false)
  const [tokenError,tokenStatus]=useState("")
  const [hint,setHint]=useState("")
  const hintTimer=React.useRef(0)
@@ -82,7 +83,7 @@ function App(){
  return <main>
   {hint&&<span className="tapHint" role="status">{hint}</span>}
   <header className="flex items-center">
-    <button aria-label="应用图标" onClick={e=>celebrate(e.currentTarget)}><img width="33" src={logo}/></button><button className="brand" onClick={developer}>Codex Box</button><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.progress!=null?"下载 "+data.update.progress+"%":data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.9.0 · 最新":"0.9.0 · 更新"}</button>
+    <button aria-label="应用图标" onClick={e=>celebrate(e.currentTarget)}><img width="33" src={logo}/></button><button className="brand" onClick={developer}>Codex Box</button><button className="version" title="版本与更新" onClick={()=>popup("update")}>{data.update?.progress!=null?"下载 "+data.update.progress+"%":data.update?.available?data.update.label:data.update?.busy?"检测更新中…":data.update?.label==="已是最新版本"?"0.10.0 · 最新":"0.10.0 · 更新"}</button>
     <div className="grow"/>
     {data.privacy&&data.privacy!=="normal"&&<button className="link" onClick={()=>command("restore-display")}>{data.privacy==="displayOff"?"显示器待机":"隐私屏保"} · 恢复</button>}
     <button className="link collapseBtn" title="释放管理界面，保留后台连接" onClick={()=>command("collapse")}><Minimize2 size={14}/>收起到托盘</button>
@@ -98,8 +99,8 @@ function App(){
       <h2><Settings/> 常规</h2>
       <div className="prefrow"><div><b>登录后自动启动</b><p>{prefs?.startup.error?"读取或更改失败，请检查权限":prefs?.startup.other?"启动项指向旧版本，开启后更新路径":"登录 Windows 后在托盘运行"}</p></div>
       <Switch.Root aria-label="登录后自动启动" className="switch" disabled={prefs?.startup.busy||prefs?.boot?.enabled||prefs?.boot?.busy} checked={!!prefs?.startup.enabled} onCheckedChange={v=>command(v?"auto-on":"auto-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
-      <div className="prefrow"><div><b>开机连接</b><p>{prefs?.boot?.error||(prefs?.boot?.busy?"正在检查启动任务…":"需要管理员确认。登录前仅连接已配对手机并显示状态，登录后接管远控")}</p></div>
-      <Switch.Root aria-label="开机连接" className="switch" disabled={!!prefs?.boot?.busy} checked={!!prefs?.boot?.enabled} onCheckedChange={v=>command(v?"boot-on":"boot-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
+      <div className="prefrow"><div><b>开机连接</b><p>{prefs?.boot?.error||(prefs?.boot?.busy?"正在检查启动任务…":"登录前从已配对的手机查看和操作 Windows 登录画面")}</p></div>
+      <Switch.Root aria-label="开机连接" className="switch" disabled={!!prefs?.boot?.busy} checked={!!prefs?.boot?.enabled} onCheckedChange={v=>{if(v){allowPhone(false);popup("boot")}else command("boot-off")}}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>防止电脑休眠</b><p>{prefs?.failed?"设置失败，请检查本地目录权限":"仅在运行时阻止自动睡眠，允许息屏"}</p></div>
       <Switch.Root aria-label="防止电脑休眠" className="switch" checked={!!prefs?.awake} onCheckedChange={v=>command(v?"sleep-on":"sleep-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <div className="prefrow"><div><b>允许读取对话</b><p>仅限已授权手机，含项目和媒体。重启后保留</p></div>
@@ -153,8 +154,19 @@ function App(){
   </div>
   <footer className="flex items-center"><LockKeyhole size={14}/><span className="truncate">{l.note||"仅限本地网络"}</span><div className="grow"/><button className="link" onClick={()=>popup("help")}>连接帮助 <ArrowRight size={14}/></button></footer></>}
   {modal&&<div className="backdrop" onClick={()=>popup(null)}><div role="dialog" aria-modal className="dialog" onClick={e=>e.stopPropagation()}>
-    <div className="row"><h2>{modal==="dev"?"开发者功能":modal==="agent"?"允许从手机操作 Codex？":modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
-    {modal==="dev"?<>
+    <div className="row"><h2>{modal==="boot"?"开机连接 · Windows 登录":modal==="dev"?"开发者功能":modal==="agent"?"允许从手机操作 Codex？":modal==="update"?"版本与更新":modal==="qr"?"扫码配对":modal==="help"?"连接帮助":modal.startsWith("desktop-on ")?"允许这台手机控制电脑？":modal==="renew"?"解除配对？":"断开当前手机？"}</h2><button className="icon" aria-label="关闭" onClick={()=>popup(null)}><X/></button></div>
+    {modal==="boot"?<>
+      <p>已配对手机可在 Windows 登录前控制本机屏幕和键鼠。电脑前的人也能看到操作。只在自己的电脑和受信局域网使用。</p>
+      <h3>1　准备 TightVNC Server</h3>
+      <p>首次安装请选择服务模式，保留仅本机回环、关闭 HTTP 和防火墙例外，设置独立的 VNC 访问密码。请勿复用 Windows 密码。</p>
+      <button className="btn soft" disabled={!!prefs?.boot?.busy} onClick={()=>command("boot-install")}>打开官方安装向导</button>
+      <h3>2　授权此手机</h3>
+      <p>{paired&&l.desktopAllowed?"将注册开机任务，启用登录自启，并允许专用和域网络的本地子网访问加密连接。":"请先配对手机，并在电脑设置打开「允许控制」。"}</p>
+      {paired&&<label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={phoneOnly} onChange={e=>allowPhone(e.target.checked)}/>公用网络也允许这台手机（{l.bound}）</label>}
+      <p role="status">{prefs?.boot?.busy?"正在处理，请查看安装或管理员提示…":prefs?.boot?.error}</p>
+      <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button>
+        <button className="btn primary" disabled={!paired||!l.desktopAllowed||prefs?.boot?.busy} onClick={()=>{command(phoneOnly?"boot-phone":"boot-on");popup(null)}}>检测并启用</button></div>
+      </>:modal==="dev"?<>
       <div className="prefrow"><div><b>同步剪贴板</b><p>{paired?"控制中双向同步文字，接收安卓图片":"配对后可同步电脑和安卓剪贴板"}</p></div>
       <Switch.Root aria-label="同步剪贴板" className="switch" disabled={!paired} checked={!!l.clipboard} onCheckedChange={v=>command(v?"clipboard-on":"clipboard-off")}><Switch.Thumb className="thumb"/></Switch.Root></div>
       <button className="btn soft" onClick={()=>invoke<boolean>("launch_uu").then(ok=>tokenStatus(ok?"已请求打开 UU 远程":"未找到有效的 UU 远程安装")).catch(()=>tokenStatus("启动失败"))}>打开 UU 远程</button>
@@ -167,7 +179,7 @@ function App(){
        <p>已配对的手机可使用本机 Codex 账号与额度发起任务，选择只读或项目内编辑。请确认手机可信。此授权对当前手机持续有效，直至手动关闭或撤销控制。</p>
        <div className="flex gap-3 justify-end"><button className="btn soft" onClick={()=>popup(null)}>取消</button><button className="btn primary" onClick={()=>{command("agent-on");popup(null)}}>允许操作</button></div>
     </>:modal==="update"?<>
-      <h3>Codex Box 0.9.0</h3><p>{data.update?.label}</p>
+      <h3>Codex Box 0.10.0</h3><p>{data.update?.label}</p>
       {data.update?.progress!=null&&<progress aria-label="更新进度" value={data.update.progress} max={100}/>}
       <p>启动时自动检查 GitHub 正式版。校验后程序会重启，保留配对。</p>
       <button className="btn primary" disabled={data.update?.busy} onClick={()=>command(data.update?.available?"install-update":"check-update")}>{data.update?.available?"更新并重启":"检查更新"}</button>

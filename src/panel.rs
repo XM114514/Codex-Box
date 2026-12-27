@@ -31,6 +31,8 @@ fn control(action: String, app: tauri::AppHandle) -> Result<(), String> {
             | "renew"
             | "unpair"
             | "boot-on"
+            | "boot-phone"
+            | "boot-install"
             | "boot-off"
             | "auto-on"
             | "agent-on"
