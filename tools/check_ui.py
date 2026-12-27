@@ -16,6 +16,10 @@ with sync_playwright() as p:
         if(args.action.startsWith('light-'))window.testState.light=args.action==='light-on';
         if(args.action==='desktop-on 9') window.testState.link.desktopAllowed=true;
         if(args.action==='desktop-off') Object.assign(window.testState.link,{desktopAllowed:false,streaming:false});
+        if(args.action==='boot-on'||args.action==='boot-off'){
+            window.testState.settings.boot={enabled:args.action==='boot-on'};
+            window.testState.settings.startup.enabled=true;
+        }
         if(args.action==='toggle') window.testState.link.running=!window.testState.link.running;
     }}""")
     pg.goto('https://box.test/')
@@ -65,6 +69,15 @@ with sync_playwright() as p:
     pg.get_by_text("允许电脑控制",exact=True).wait_for()
     assert not pg.get_by_text("心跳确认").count()
     pg.get_by_text("设备设置",exact=True).click()
+    boot=pg.get_by_role("switch",name="开机连接")
+    auto=pg.get_by_role("switch",name="登录后自动启动")
+    assert not boot.is_checked()
+    boot.click()
+    pg.locator('[aria-label="开机连接"][data-state="checked"]').wait_for(timeout=5000)
+    assert auto.is_disabled() and auto.is_checked()
+    boot.click()
+    pg.locator('[aria-label="开机连接"][data-state="unchecked"]').wait_for(timeout=5000)
+    assert auto.is_enabled() and auto.is_checked()
     agent=pg.get_by_role("switch",name="允许操作 Codex 会话")
     assert agent.is_disabled()
     pg.evaluate("window.testState.settings.reading=true;window.testState.link.desktopAllowed=true")

@@ -3,6 +3,10 @@ package box.mobile;
 /** java -ea with compiled mobile classes, SDK android.jar and Kotlin stdlib. */
 public final class CheckMobile {
     public static void main(String[] args) throws Exception {
+        // Cross-check the boot status protocol against the disposable host fixture.
+        byte[] challenge=new byte[17];java.util.Arrays.fill(challenge,(byte)1);
+        byte[] key=BootLink.mac("fixture".getBytes("UTF-8"),"CodexBox/boot/v1".getBytes("UTF-8"));
+        assert java.util.HexFormat.of().formatHex(BootLink.mac(key,challenge)).equals("3e9dd47817aa71c4bd86ad77fda650534a2ecd440441f111226215dfedbd9832");
         String hash=String.join("",java.util.Collections.nCopies(64,"a"));
         String manifest=hash+"  CodexBox.exe\r\n"+hash+"  CodexBox-1.12.0.apk\r\n";
         ReleaseInfo found=ReleaseInfo.parse(manifest);
