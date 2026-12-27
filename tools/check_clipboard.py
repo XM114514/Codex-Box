@@ -104,10 +104,11 @@ public class ClipboardManager {
     public interface OnPrimaryClipChangedListener { void onPrimaryClipChanged(); }
     public OnPrimaryClipChangedListener listener;
     public int reads;
+    public boolean reject;
     private ClipData current=ClipData.newPlainText("","before");
     public void addPrimaryClipChangedListener(OnPrimaryClipChangedListener l){listener=l;}
     public void removePrimaryClipChangedListener(OnPrimaryClipChangedListener l){listener=null;}
-    public void setPrimaryClip(ClipData value){current=value;if(listener!=null)listener.onPrimaryClipChanged();}
+    public void setPrimaryClip(ClipData value){if(reject)return;current=value;if(listener!=null)listener.onPrimaryClipChanged();}
     public ClipDescription getPrimaryClipDescription(){return current.desc;}
     public ClipData getPrimaryClip(){reads++;return current;}
 }
@@ -158,8 +159,17 @@ public class ClipTest {
         v.next.run();assert b.reads==0&&b.listener!=null;
         b.setPrimaryClip(ClipData.newPlainText("","hi"));
         v.next.run();assert Link.received.getString("put").equals("aGk=");
+        // A focused Android window may still lose a write to a platform restriction.
+        // Ensure the client only confirms a completed copy and retries upon refocus.
+        b.reject=true;
         Link.reply.put("text","cGM=").put("delivery",42);
         v.next.run();assert !Link.received.has("put");
+        assert b.getPrimaryClip().getItemAt(0).getText().equals("hi");
+        v.next.run();assert Link.received.getInt("received")!=42;
+        v.focus=false;v.next.run();
+        b.reject=false;
+        v.focus=true;v.next.run();assert !Link.received.has("put");
+        v.next.run();assert Link.received.getInt("received")==42;
         assert b.getPrimaryClip().getItemAt(0).getText().equals("pc");
         Link.reply.remove("text");v.next.run();assert !Link.received.has("put");assert Link.received.getInt("received")==42;
         ClipData password=ClipData.newPlainText("","ignore");

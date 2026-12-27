@@ -65,6 +65,8 @@ if __name__=='__main__':
     shell('settings','put','system','screen_off_timeout',600000)
     # The CI AVD may advertise a physical keyboard. Explicitly enable the on-screen IME.
     shell('settings','put','secure','show_ime_with_hard_keyboard',1)
+    # New emulator's first full-screen tutorial owns IME focus until acknowledged.
+    shell('settings','put','secure','immersive_mode_confirmations','confirmed')
     print(shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity'))
     time.sleep(3)
     try:
@@ -146,6 +148,10 @@ if __name__=='__main__':
         shell('input','swipe',510,520,510,1700,420)
         tap('电脑控制')
         lookup('远程桌面画面')
+        if 'ImmersiveModeConfirmation$ClingWindowView' in shell('dumpsys','input_method'):
+            tap('Got it')
+            time.sleep(1)
+        assert 'ImmersiveModeConfirmation$ClingWindowView' not in shell('dumpsys','input_method')
         tap('键盘')
         for _ in range(16):
             time.sleep(.5)
