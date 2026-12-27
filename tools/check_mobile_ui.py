@@ -63,6 +63,8 @@ if __name__=='__main__':
     shell('input','keyevent','KEYCODE_WAKEUP')
     shell('wm','dismiss-keyguard')
     shell('settings','put','system','screen_off_timeout',600000)
+    # The CI AVD may advertise a physical keyboard. Explicitly enable the on-screen IME.
+    shell('settings','put','secure','show_ime_with_hard_keyboard',1)
     print(shell('am','start','-W','-n','cn.elaina.codexbox/.MainActivity'))
     time.sleep(3)
     try:
@@ -145,8 +147,21 @@ if __name__=='__main__':
         tap('电脑控制')
         lookup('远程桌面画面')
         tap('键盘')
-        time.sleep(2)
-        assert 'mInputShown=true' in shell('dumpsys','input_method'), 'IME not visible'
+        for _ in range(16):
+            time.sleep(.5)
+            ime=shell('dumpsys','input_method')
+            if 'mInputShown=true' in ime:
+                break
+        else:
+            # Only the isolated demo is running. Print field names and state, never user text.
+            for line in ime.splitlines():
+                if any(k in line for k in ('mInputShown','mServedView','mNextServedView','mShowRequested',
+                                           'mCurFocusedWindow','inputType=','mImeWindowVis','mCurId=')):
+                    print(line[:300])
+            windows=shell('dumpsys','window','windows')
+            print([s[:250] for s in windows.splitlines() if 'ime ' in s.lower() or 'InputMethod' in s][-10:])
+            print([s[:220] for s in shell('logcat','-d','-s','InputMethodManager','ImeTracker').splitlines()][-20:])
+            raise AssertionError('IME not visible')
         shell('input','text','hello')
         shell('input','keyevent','KEYCODE_BACK')
         lookup('远程桌面画面')
