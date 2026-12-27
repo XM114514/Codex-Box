@@ -178,6 +178,13 @@ public final class Link implements X509TrustManager {
             default:return obj.has("login")?"需更新电脑端":"检测中…";
         }
     }
+    static void rememberDisplay(String mode){
+        Object server=live.get();
+        if(server!=null)try{
+            Object caps=server.getClass().getMethod("getCapabilities").invoke(server);
+            if(caps instanceof JSONObject)((JSONObject)caps).put("displayMode",mode);
+        }catch(Exception ignored){}
+    }
     private static int displayWatch;
     public static void watchDisplay(Activity activity,String expected){
         final int serial=++displayWatch;
@@ -198,6 +205,7 @@ public final class Link implements X509TrustManager {
                         Class<?> base=Class.forName("cn.elaina.codexbox.ConsoleActivity");
                         java.lang.reflect.Field mode=base.getDeclaredField("panelMode");mode.setAccessible(true);
                         if(!expected.equals(mode.get(a)))return;
+                        rememberDisplay("normal");
                         mode.set(a,"normal");
                         java.lang.reflect.Field desk=base.getDeclaredField("desk");desk.setAccessible(true);
                         Object pane=desk.get(a);

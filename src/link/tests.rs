@@ -206,7 +206,9 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         let info=&resp["result"]["codexBox"];
         let token=info["resumeToken"].as_str().unwrap();
         assert_eq!(token.len(),64);
-        assert_eq!(info["restoreOnDisconnect"],true);
+        assert_eq!(info["restoreOnDisconnect"],false);
+        assert_eq!(info["retained"],true);
+        assert_eq!(info["displayMode"],crate::privacy::current());
         c.send(Message::text(r#"{"method":"initialized"}"#)).await?;
         assert!(c.next().await.unwrap()?.is_ping());
         c.send(Message::text(r#"{"method":"box/control","params":{"action":"normal"},"id":5}"#)).await?;
@@ -240,6 +242,8 @@ async fn persisted_credential_survives_restarts_and_honors_revocation() {
         assert_eq!(status["result"]["displayMode"],"normal");
         assert_eq!(status["result"]["streaming"],false);
         assert_eq!(status["result"]["standalone"],true);
+        assert_eq!(status["result"]["retained"],true);
+        assert_eq!(status["result"]["displayMode"],info["displayMode"]);
         c.send(Message::text(r#"{"method":"box/exit","id":51,"params":{"control":"other","end":true}}"#)).await?;
         let inactive:serde_json::Value=serde_json::from_str(c.next().await.unwrap()?.to_text()?)?;
         assert_eq!(inactive["result"]["accepted"],false);

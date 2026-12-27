@@ -12,7 +12,7 @@ android = sdk/'platforms/android-35/android.jar'
 apktool=os.environ.get('APKTOOL_JAR',r'D:\Program\Code\reverse\apktool\apktool.jar')
 build=root/'.work/android'
 build.mkdir(parents=True,exist_ok=True)
-dist=root/'release'/'0.8.0'
+dist=root/'release'/'0.8.1'
 dist.parent.mkdir(exist_ok=True)
 dist.mkdir(exist_ok=True)
 zxing=root/'.work/deps/zxing.jar'
@@ -38,7 +38,7 @@ def edit(path,pairs):
 edit(work/'AndroidManifest.xml',[
     ('<application ', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><uses-permission android:name="android.permission.CAMERA"/>\n    <uses-feature android:name="android.hardware.camera" android:required="false"/>\n    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>\n    <application '),
     ('</application>','<provider android:name="box.mobile.PackageFile" android:authorities="cn.elaina.codexbox.update" android:exported="false" android:grantUriPermissions="true"/><activity android:name="box.mobile.ScanActivity" android:screenOrientation="portrait" android:exported="false"/>\n    </application>')])
-edit(work/'apktool.yml',[('versionCode: 11','versionCode: 24'),('versionName: 1.6.4','versionName: 1.16.0')])
+edit(work/'apktool.yml',[('versionCode: 11','versionCode: 25'),('versionName: 1.6.4','versionName: 1.16.1')])
 smali=work/'smali/cn/elaina/codexbox'
 def before(old,new):return (old,new+'\n\n    '+old)
 def escape(text):return text.encode('unicode_escape').decode('ascii')
@@ -54,6 +54,13 @@ edit(smali/'ConsoleActivity.smali',[
     (escape("填写电脑提供的 Box 或 Codex App Server 安全地址和专用连接口令。请勿填写 ChatGPT 凭据或 API Key。"),'扫描电脑上的二维码，或搜索电脑后输入口令。'),
     (escape('使用受信任的 TLS 证书。仅记住地址，口令只在本次运行中保留。'),'扫码会自动校验证书，手动连接请核对电脑上的指纹。'),
     (escape("wss://主机名:端口"),"wss://电脑IP:48521")])
+# The old client only knew PC versions that restore the monitor on disconnect.
+edit(smali/'HostAction.smali',[
+    ('const-string v0, "restoreOnDisconnect"', """const-string v0, "retained"
+    invoke-virtual {p1, v0}, Lorg/json/JSONObject;->optBoolean(Ljava/lang/String;)Z
+    move-result v0
+    if-nez v0, :cond_1
+    const-string v0, "restoreOnDisconnect" """.rstrip())])
 edit(smali/'AppServer.smali',[
     before('invoke-virtual {p4}, Lokhttp3/OkHttpClient$Builder;->build()Lokhttp3/OkHttpClient;',
            'invoke-static {p4}, Lbox/mobile/Link;->secure(Ljava/lang/Object;)V'),
@@ -66,7 +73,7 @@ edit(smali/'DesktopPipe.smali',[
     before('invoke-virtual {v1}, Lokhttp3/Request$Builder;->build()Lokhttp3/Request;',
            'invoke-static {v1}, Lbox/mobile/Link;->desktop(Ljava/lang/Object;)V')])
 for name in ['MainActivity.smali','AppServer$connect$1.smali']:
-    edit(smali/name,[('"1.6.4"','"1.16.0"')])
+    edit(smali/name,[('"1.6.4"','"1.16.1"')])
 edit(smali/'ConsoleActivity.smali',[
     before('invoke-virtual {v0}, Lcn/elaina/codexbox/AppServer;->resume()V',
         'invoke-static {p0, v0}, Lbox/mobile/Link;->start(Landroid/app/Activity;Ljava/lang/Object;)V'),
@@ -192,7 +199,7 @@ mobile_build.hooks(smali, edit, escape)
 run("node","android/pack.mjs",work/"assets"/"reader")
 (work/'assets'/'THIRD-PARTY.txt').write_bytes((root/'THIRD-PARTY.txt').read_bytes())
 classes=mobile_build.compile_ui(root,android,zxing,build,run)
-dex=build/'dex1160'
+dex=build/'dex1161'
 dex.mkdir(exist_ok=True)
 run('java','-cp',tools/'lib/d8.jar','com.android.tools.r8.D8','--min-api','26','--lib',android,'--output',dex,zxing,*sorted(classes.rglob('*.class')))
 tool('b',work,'-o',build/'unsigned.apk')
@@ -203,12 +210,12 @@ pw=build/'local-password'
 if not key.exists():
     pw.write_text(secrets.token_hex(32))
     run('keytool','-genkeypair','-keyalg','RSA','-keysize',3072,'-alias','alpha','-keystore',key,'-storepass:file',pw,'-dname','CN=Codex Box local alpha','-validity',3650)
-out=dist/'CodexBox-1.16.0.apk'
+out=dist/'CodexBox-1.16.1.apk'
 sign=['java','-jar',tools/'lib/apksigner.jar']
 run(*sign,'sign','--v4-signing-enabled','false','--ks',key,'--ks-pass','file:'+str(pw),'--out',out,build/'aligned.apk')
 run(*sign,'verify','--verbose',out)
 meta=subprocess.check_output([str(tools/'aapt.exe'),'dump','badging',str(out)]).decode('utf-8','replace')
-assert "name='cn.elaina.codexbox' versionCode='24' versionName='1.16.0'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
+assert "name='cn.elaina.codexbox' versionCode='25' versionName='1.16.1'" in meta and "name='cn.elaina.codexbox.MainActivity'" in meta and "application-label:'Codex Box'" in meta,meta[:800]
 assert "name='android.permission.CAMERA'" in meta
 with zipfile.ZipFile(out) as apkfile:
     assert b'Lbox/mobile/Link;' in apkfile.read('classes.dex')

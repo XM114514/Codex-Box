@@ -27,7 +27,7 @@ final class ResetCredits {
                 c.setRequestProperty("ChatGPT-Account-Id",account);
                 c.setRequestProperty("OpenAI-Beta","codex-1");
                 c.setRequestProperty("Originator","codex_box");
-                c.setRequestProperty("User-Agent","CodexBox/1.16.0 (Android)");
+                c.setRequestProperty("User-Agent","CodexBox/1.16.1 (Android)");
                 if(body!=null){
                     byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);
                     c.setRequestMethod("POST");

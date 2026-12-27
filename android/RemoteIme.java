@@ -14,7 +14,8 @@ import java.lang.reflect.Method;
 public final class RemoteIme extends View {
     private final View pane;
     private final Method send;
-    private boolean shown;
+    private boolean shown,waitingForWindow;
+    private int generation;
     private final InputMethodManager manager;
     private RemoteIme(Activity a,View pane) throws Exception{
         super(a);
@@ -47,13 +48,29 @@ public final class RemoteIme extends View {
         boolean open=android.os.Build.VERSION.SDK_INT>=30&&insets!=null?insets.isVisible(WindowInsets.Type.ime()):shown;
         if(open&&hasFocus()){
             manager.hideSoftInputFromWindow(getWindowToken(),0);
-            shown=false;clearFocus();return;
+            waitingForWindow=shown=false;generation++;clearFocus();return;
         }
         requestFocus();
-        post(()->{if(isAttachedToWindow()&&hasFocus()){
-            manager.restartInput(this);
-            manager.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT);shown=true;
-        }});
+        waitingForWindow=true;
+        requestKeyboard(++generation,0);
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused&&waitingForWindow&&hasFocus())requestKeyboard(++generation,0);
+    }
+    private void requestKeyboard(int serial,int attempts){
+        postDelayed(()->{
+            if(serial!=generation||!isAttachedToWindow()||!waitingForWindow||!hasFocus())return;
+            // First-use immersive help or an IME transition can own window focus temporarily.
+            if(!hasWindowFocus())return;
+            if(manager.isActive(this)){
+                if(manager.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT)){
+                    waitingForWindow=false;shown=true;return;
+                }
+            }
+            if(attempts<6)requestKeyboard(serial,attempts+1);
+            else waitingForWindow=false;
+        },attempts==0?0:80);
     }
     private void input(JSONObject obj){
         if(!isAttachedToWindow()||!hasWindowFocus()||!hasFocus()||!pane.isShown())return;
@@ -112,6 +129,7 @@ public final class RemoteIme extends View {
         };
     }
     @Override protected void onDetachedFromWindow(){
+        waitingForWindow=false;generation++;
         if(hasFocus())manager.hideSoftInputFromWindow(getWindowToken(),0);
         super.onDetachedFromWindow();
     }

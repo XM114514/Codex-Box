@@ -104,6 +104,8 @@ public class BindingTest {
         int polls;
         boolean active=true;
         String mode="displayOff";
+        private JSONObject caps=new JSONObject().put("displayMode","displayOff");
+        public JSONObject getCapabilities(){return caps;}
         int statusReads;
         public void rpc(String name,JSONObject params,kotlin.jvm.functions.Function2 callback){
             if(name.equals("box/display")){
@@ -205,6 +207,9 @@ public class BindingTest {
         Handler.delayed.run();
         assert third.statusReads==2 && panel.panelMode.equals("normal");
         assert panel.desk.updates==1 && panel.refreshed==1;
+        assert third.getCapabilities().getString("displayMode").equals("normal");
+        Link.rememberDisplay("privacyScreen");
+        assert third.getCapabilities().getString("displayMode").equals("privacyScreen");
         panel.panelMode="privacyScreen";
         Link.watchDisplay(panel,"privacyScreen");
         var pending=Handler.delayed;
@@ -217,7 +222,7 @@ public class BindingTest {
 }
 
 sdk = Path(os.environ.get("ANDROID_HOME", "D:/Program/Code/AndroidSDK"))
-cp = os.pathsep.join(map(str, [Path(".work/android/java1160"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
+cp = os.pathsep.join(map(str, [Path(".work/android/java1161"), Path(".work/deps/json-test.jar"), sdk/"platforms/android-35/android.jar"]))
 with TemporaryDirectory(dir=".work") as temp:
     sources=[]
     for name,source in stubs.items():

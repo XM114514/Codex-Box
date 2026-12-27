@@ -130,7 +130,7 @@ public class RouteTest {
 }
 
 sdk = Path(os.environ.get('ANDROID_HOME', 'D:/Program/Code/AndroidSDK'))
-cp = os.pathsep.join(['.work/android/java1160', str(sdk/'platforms/android-35/android.jar')])
+cp = os.pathsep.join(['.work/android/java1161', str(sdk/'platforms/android-35/android.jar')])
 with TemporaryDirectory(dir='.work') as tmp:
     files = []
     for name, code in stubs.items():

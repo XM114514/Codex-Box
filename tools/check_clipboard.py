@@ -205,7 +205,7 @@ public class ClipTest {
 }
 """
 }
-cp = os.pathsep.join(['.work/android/java1160','.work/deps/json-test.jar'])
+cp = os.pathsep.join(['.work/android/java1161','.work/deps/json-test.jar'])
 with TemporaryDirectory(dir='.work') as folder:
     files=[]
     for name,src in sources.items():

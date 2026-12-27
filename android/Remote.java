@@ -41,6 +41,9 @@ public final class Remote {
         if(a.isDestroyed()||a.isFinishing())return;
         try{
             Field panel=field("panelMode");
+            // The original linkChanged callback re-reads this object on every status change.
+            // Keep that cache aligned with box/display even after a local hotkey restore.
+            Link.rememberDisplay(mode);
             if(mode.equals(panel.get(a)))return;
             panel.set(a,mode);
             Object desk=field("desk").get(a);

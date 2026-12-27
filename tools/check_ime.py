@@ -8,7 +8,8 @@ stubs = {
 "android/content/Context":"public class Context {}",
 "android/app/Activity":"""
 public class Activity extends android.content.Context {
-    public <T>T getSystemService(Class<T> kind){return null;}
+    public final android.view.inputmethod.InputMethodManager manager=new android.view.inputmethod.InputMethodManager();
+    public <T>T getSystemService(Class<T> kind){return kind.cast(manager);}
 }""",
 "android/os/Build": "public class Build {public static class VERSION {public static int SDK_INT=35;}}",
 "android/view/View":"""
@@ -17,7 +18,10 @@ public class View {
     public boolean focused=true;
     public boolean isAttachedToWindow(){return true;}
     public boolean hasFocus(){return focused;}
-    public boolean hasWindowFocus(){return focused;}
+    public boolean window=true;
+    public boolean hasWindowFocus(){return window;}
+    public boolean postDelayed(Runnable r,long ms){r.run();return true;}
+    public void onWindowFocusChanged(boolean active){window=active;}
     public boolean isShown(){return true;}
     public void setFocusableInTouchMode(boolean flag){}
     public void setImportantForAccessibility(int flag){}
@@ -25,6 +29,12 @@ public class View {
     public void setImportantForAutofill(int flag){}
 }""",
 "android/text/Editable":"public interface Editable {void clear();}",
+"android/view/inputmethod/InputMethodManager":"""
+public class InputMethodManager {
+    public int shown,attempts;
+    public boolean isActive(android.view.View v){return ++attempts>2;}
+    public boolean showSoftInput(android.view.View v,int flags){shown++;return true;}
+}""",
 "android/view/inputmethod/EditorInfo":"""
 public class EditorInfo {
     public int initialSelStart,initialSelEnd,inputType,imeOptions;
@@ -70,6 +80,16 @@ public class ImeTest {
         var ctor=RemoteIme.class.getDeclaredConstructor(Activity.class,View.class);
         ctor.setAccessible(true);
         var view=ctor.newInstance(a,pane);
+        view.window=false;
+        var waiting=RemoteIme.class.getDeclaredField("waitingForWindow");waiting.setAccessible(true);
+        waiting.setBoolean(view,true);
+        view.onWindowFocusChanged(false);
+        assert a.manager.shown==0;
+        view.onWindowFocusChanged(true);
+        assert a.manager.shown==1&&a.manager.attempts==3;
+        view.onWindowFocusChanged(false);
+        view.onWindowFocusChanged(true);
+        assert a.manager.shown==1;
         var editor=new EditorInfo();
         var ime=view.onCreateInputConnection(editor);
         assert view.onCheckIsTextEditor() && editor.inputType==1;
@@ -104,7 +124,7 @@ public class ImeTest {
 }
 
 sdk = Path(os.environ.get('ANDROID_HOME', 'D:/Program/Code/AndroidSDK'))
-cp = os.pathsep.join(['.work/android/java1160', '.work/deps/json-test.jar', str(sdk/'platforms/android-35/android.jar')])
+cp = os.pathsep.join(['.work/android/java1161', '.work/deps/json-test.jar', str(sdk/'platforms/android-35/android.jar')])
 with TemporaryDirectory(dir='.work') as tmp:
     files = []
     for name, code in stubs.items():
