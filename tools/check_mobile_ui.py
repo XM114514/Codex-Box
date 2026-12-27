@@ -102,8 +102,15 @@ if __name__=='__main__':
         tap('Codex Box 图标')
         lookup('XM114514')
         lookup(os.environ['APK_VERSION'])
+        # Resolve coordinates once. Calling lookup between taps exceeds the 1.4 s gesture window.
+        title=lookup('Codex Box')
+        x,y,x2,y2=map(int,re.findall(r'\d+',title['bounds']))
         for _ in range(5):
-            tap('Codex Box')
+            shell('input','tap',(x+x2)//2,(y+y2)//2)
+            time.sleep(.13)
+        lookup('局域网直连')
+        lookup('启动电脑上的 UU 远程')
+        lookup('同步剪贴板')
         tap('GitHub Token')
         lookup('自定义 GitHub Token')
         tap('取消')
