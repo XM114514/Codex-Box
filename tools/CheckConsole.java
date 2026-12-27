@@ -10,6 +10,23 @@ import javax.net.ssl.*;
 /** Uses a disposable loopback TLS fixture, never a real service or pairing. */
 public final class CheckConsole {
     public static void main(String[] args)throws Exception{
+        if(args.length==2){
+            var host=InetAddress.getByName("127.0.0.1");
+            var pin=HexFormat.of().parseHex(args[1]);
+            var endpoint=new BootLink.Endpoint(host,pin,"a".repeat(64));
+            try(var raw=new Socket();var tls=ConsoleTransport.start(raw,endpoint,Integer.parseInt(args[0]))){
+                var input=tls.getInputStream();
+                var out=tls.getOutputStream();
+                byte[] version="RFB 003.008\n".getBytes(StandardCharsets.US_ASCII);
+                if(!Arrays.equals(input.readNBytes(12),version))throw new IOException("version");
+                out.write(version); out.flush();
+                if(!Arrays.equals(input.readNBytes(2),new byte[]{1,2}))throw new IOException("authentication");
+                out.write(2);out.flush();
+                if(!Arrays.equals(input.readNBytes(16),new byte[16]))throw new IOException("challenge");
+                out.write(42);out.flush();
+            }
+            return;
+        }
         KeyStore store=KeyStore.getInstance("PKCS12");
         char[] password="fixture-only".toCharArray();
         try(var input=new FileInputStream(args[0])){store.load(input,password);}

@@ -327,4 +327,72 @@ mod tests {
             assert_eq!(result.is_ok(), right);
         }
     }
+
+    // Run explicitly only. Bind before connecting so an installed service is never contacted.
+    #[test]
+    #[ignore = "Needs exclusive use of the loopback fixture port"]
+    fn verify_local_port_owner() -> Result<()> {
+        let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 5900))?;
+        let client = std::net::TcpStream::connect(socket.local_addr()?)?;
+        let (peer, _) = socket.accept()?;
+        let port = client.local_addr()?.port();
+        assert!(owns_socket(std::process::id(), port));
+        assert!(!owns_socket(0, port));
+        assert!(!owns_socket(std::process::id(), 0));
+        drop(peer);
+        Ok(())
+    }
+
+    // No service registration, desktop access or real pairing. Only runs on explicit request.
+    #[tokio::test]
+    #[ignore = "Requires the Android build and tools/CheckConsole.java on the test classpath"]
+    async fn android_console_interop() -> Result<()> {
+        let cp = std::env::var("CODEX_BOX_CONSOLE_TEST_CP")?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &super::super::derive(&"a".repeat(64)));
+        let id = rcgen::generate_simple_self_signed(vec!["console.invalid".into()])?;
+        let pin: [u8; 32] = Sha256::digest(id.cert.der()).into();
+        let cfg = ServerConfig::builder_with_provider(
+            tokio_rustls::rustls::crypto::ring::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![id.cert.der().clone()],
+            PrivatePkcs8KeyDer::from(id.signing_key.serialize_der()).into(),
+        )?;
+        let acceptor = TlsAcceptor::from(Arc::new(cfg));
+
+        let fingerprint = pin.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let phone = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("java")
+                .args([
+                    "-ea",
+                    "-cp",
+                    &cp,
+                    "box.mobile.CheckConsole",
+                    &port.to_string(),
+                    &fingerprint,
+                ])
+                .status()
+        });
+        timeout(Duration::from_secs(60), async {
+            let (tcp, _) = listener.accept().await?;
+            let mut tls = acceptor.accept(tcp).await?;
+            authenticate(&mut tls, &key, &pin).await?;
+            let (mut mock, mut server) = tokio::io::duplex(64);
+            mock.write_all(b"RFB 003.008\n\x02\x02\x10").await?;
+            negotiate(&mut server, &mut tls).await?;
+            let mut received = [0; 13];
+            mock.read_exact(&mut received).await?;
+            ensure!(&received == b"RFB 003.008\n\x02");
+            tls.write_all(&[0; 16]).await?;
+            tls.flush().await?;
+            ensure!(tls.read_u8().await? == 42);
+            ensure!(phone.await??.success());
+            Ok::<_, anyhow::Error>(())
+        })
+        .await?
+    }
 }

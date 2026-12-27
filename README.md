@@ -148,7 +148,8 @@ java -ea -cp ".work/reset-test;.work/deps/json-test.jar" box.mobile.CheckPortrai
 
 - 在已安装 Codex 的 Windows 环境中运行 `python tools/check_agent.py`，通过临时用户目录、真实 Codex App Server、回环模拟模型和实际本机索引验证新建、进程重启、渠道切换、历史跨页、消息去重、继续和停止。另可用 `cargo test --release --locked update::tests::public_download -- --ignored` 验证公开下载和摘要，不会安装更新。
 - 构建 APK 后运行 `python tools/check_avatar_cache.py`，核对同一账号重复绑定、重开命中、过期刷新和隐藏模式。测试使用临时目录和头像数据替身。
-- 用 `python tools/check_boot.py release/0.10.0/CodexBox.exe` 在本机私有网卡和临时目录验证两代开机握手、TLS 指纹、非法请求和接管退出。用 python tools/check_console.py 检查离线控制台渲染与按键。不安装任务或修改防火墙。
+- 用 `python tools/check_boot.py release/0.10.0/CodexBox.exe` 在本机私有网卡和临时目录验证两代开机握手、TLS 指纹、非法请求和接管退出。用 `python tools/check_console.py` 检查离线控制台渲染与按键。不安装任务或修改防火墙。
+- 构建 APK 后，JDK 21 编译 tools/CheckConsole.java。将测试类目录、安卓编译目录、android.jar 与 Kotlin 标准库组成的类路径写入 CODEX_BOX_CONSOLE_TEST_CP 环境变量。运行 `cargo test --release --locked android_console_interop -- --ignored` 可在本机回环地址验证实际 Java 客户端与 Rust 测试端之间的 TLS、配对验证和 RFB 交接。
 - 在没有其他 Codex Box 实例运行时，用 `python tools/check_pairing.py release/0.10.0/CodexBox.exe` 验证一次性配对、跨进程重连、长期授权和撤销。测试使用临时配置和模拟手机，只验证远控连接，不请求桌面画面。Codex 运行中可追加 `--check-codex` 验证两次连接和重启后的进程与登录类型，或使用 `--check-login` 在隔离目录中模拟登录方式切换。测试已发布的最新版本时可追加 `--check-update`，验证启动时的自动版本检查。
 - 电脑端采用 Rust、Tokio、rustls、WebSocket、Win32 原生托盘与 GDI。独立 Tauri 2 子进程托管 React、TypeScript、Tailwind CSS 和 Radix 面板，通过匿名管道接收状态。面板不开放管理端口。仅收到已授权客户端的开始请求后才采集主屏幕，不写入截图文件。
 - 安卓使用 `CODEXBOX/2 FIND` 局域网发现，电脑兼容 v1 发现。二维码为 `CBX1|IPv4|端口|8位口令|64位大写证书SHA256`。根路径 WSS 使用 Bearer 口令、initialize 和 initialized。桌面通道 `/box/v1/desktop` 还要求本次主连接签发的临时票据、相同来源地址及本机授权。历史读取和附件分块通过 box/library 传输，会话操作使用 box/agent，box/sound 仅在已授权的视频串流期间可用。
