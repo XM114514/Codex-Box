@@ -52,7 +52,12 @@ public final class Remote {
     static void sync(Activity a){
         if(pending)return;
         int seq=sequence;
-        Link.rpc("box/display",d->{if(seq==sequence&&d!=null)update(a,d.optString("displayMode","normal"));});
+        Link.rpc("box/display",d->{
+            if(seq!=sequence||d==null)return;
+            String mode=d.optString("displayMode","normal");
+            update(a,mode);
+            if(!mode.equals("normal"))Link.watchDisplay(a,mode);
+        });
     }
     public static boolean control(Activity a,Object action){
         try{

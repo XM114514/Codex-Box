@@ -15,9 +15,26 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     System::{LibraryLoader::GetModuleHandleW, Power::*},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{Accessibility::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
+// Owned by the PC, independent of the stream, network interface and phone lifetime.
+// The guard still restores on pipe failure, PC exit, hotkey or watchdog expiry.
+static DISPLAY: std::sync::Mutex<Option<Shield>> = std::sync::Mutex::new(None);
+pub fn current() -> &'static str {
+    let mut display = DISPLAY.lock().unwrap();
+    if let Some(s) = display.as_mut()
+        && s.running()
+        && s.renew()
+    {
+        return s.mode;
+    }
+    *display = None;
+    "normal"
+}
+pub fn action(name: &str, allowed: bool) -> Result<serde_json::Value> {
+    crate::host::action(&mut DISPLAY.lock().unwrap(), name, allowed)
+}
 const RENEW: Duration = Duration::from_millis(750);
 const EXPIRY: Duration = Duration::from_secs(6);
 const ON: u32 = 1;
@@ -231,6 +248,11 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             }
             WM_ERASEBKGND => 1,
             WM_NCHITTEST => HTTRANSPARENT as isize,
+            WM_DISPLAYCHANGE if GetSystemMetrics(SM_CMONITORS) == 1 => {
+                pin(hwnd);
+                InvalidateRect(hwnd, null(), 0);
+                0
+            }
             WM_DISPLAYCHANGE | WM_CLOSE => {
                 PostQuitMessage(0);
                 0
@@ -322,12 +344,66 @@ unsafe fn pin(hwnd: HWND) {
         );
     }
 }
+// Out-of-context events wake the guard's message queue as soon as a competing
+// window appears. Do not inspect window text, inject code or take input focus.
+struct ZOrderEvents(Vec<HWINEVENTHOOK>);
+impl ZOrderEvents {
+    unsafe extern "system" fn wake(
+        _: HWINEVENTHOOK,
+        _: u32,
+        _: HWND,
+        _: i32,
+        _: i32,
+        _: u32,
+        _: u32,
+    ) {
+    }
+    fn subscribe() -> Self {
+        Self(
+            [
+                EVENT_SYSTEM_FOREGROUND,
+                EVENT_OBJECT_SHOW,
+                EVENT_OBJECT_REORDER,
+                EVENT_SYSTEM_MENUPOPUPSTART,
+                EVENT_SYSTEM_MINIMIZEEND,
+            ]
+            .into_iter()
+            .filter_map(|event| unsafe {
+                let hook = SetWinEventHook(
+                    event,
+                    event,
+                    null_mut(),
+                    Some(Self::wake),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                (!hook.is_null()).then_some(hook)
+            })
+            .collect(),
+        )
+    }
+}
+impl Drop for ZOrderEvents {
+    fn drop(&mut self) {
+        for h in self.0.drain(..) {
+            unsafe {
+                UnhookWinEvent(h);
+            }
+        }
+    }
+}
 fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
+    let _events = ZOrderEvents::subscribe();
     let mut msg = MSG::default();
     let mut last = Instant::now();
     loop {
         unsafe {
-            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            // Bound each pass even if the desktop continuously emits events.
+            for _ in 0..64 {
+                if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) == 0 {
+                    break;
+                }
                 if msg.message == WM_HOTKEY || msg.message == WM_QUIT {
                     return;
                 }
@@ -337,7 +413,8 @@ fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
             if IsWindow(cover.0) == 0 {
                 return;
             }
-            if GetTopWindow(null_mut()) != cover.0
+            if GetWindow(cover.0, GW_HWNDPREV) != null_mut()
+                || GetTopWindow(null_mut()) != cover.0
                 || IsWindowVisible(cover.0) == 0
                 || IsIconic(cover.0) != 0
             {
@@ -345,14 +422,25 @@ fn listen(rx: &mpsc::Receiver<u8>, cover: &Cover) {
                     ShowWindow(cover.0, SW_SHOWNOACTIVATE);
                 }
                 pin(cover.0);
+                SetWindowPos(
+                    cover.0,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE,
+                );
             }
         }
         if last.elapsed() >= EXPIRY {
             return;
         }
-        match rx.recv_timeout(Duration::from_millis(40)) {
+        match rx.try_recv() {
             Ok(b'.') => last = Instant::now(),
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::TryRecvError::Empty) => unsafe {
+                MsgWaitForMultipleObjectsEx(0, null(), 16, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            },
             _ => return,
         }
     }

@@ -247,6 +247,28 @@ private class Surface(val a: Activity) {
         row(other,"清除本机账号",danger=true){a.main("askWipe")}
     }
     fun developer() = sheet("开发者模式"){dialog,p->
+        val route=SoftSwitch(a,a.prefs().getBoolean("lanWifi",false)){
+            a.prefs().edit().putBoolean("lanWifi",it).apply()
+            Remote.show(a,"重新连接电脑后生效")
+        }.apply{ contentDescription="局域网直连" }
+        row(p,"局域网直连",extra=route){route.toggle()}
+        p.append(text("遥控和发现优先走 Wi-Fi，账号查询沿用系统网络。VPN 禁止直连时需允许访问局域网。",13,muted),2)
+        row(p,"启动电脑上的 UU 远程"){
+            if(!Link.online())Remote.show(a,"请先连接已授权的电脑")
+            else Link.call("box/launchUU",Remote.args()){reply->
+                Remote.show(a,when{
+                    reply==null->"请检查连接并更新电脑端"
+                    reply.optBoolean("accepted")->"已请求启动 UU 远程"
+                    !reply.optBoolean("allowed")->"请确认允许控制，稍后重试"
+                    else->"未找到有效的网易签名 UU 远程安装"
+                })
+            }
+        }
+        val clip=SoftSwitch(a,a.prefs().getBoolean("clipSync",true)){
+            a.prefs().edit().putBoolean("clipSync",it).apply()
+        }.apply{ contentDescription="同步剪贴板" }
+        row(p,"同步剪贴板",extra=clip){clip.toggle()}
+        p.append(text("需在电脑开发者功能同时开启。只在控制画面有焦点时同步，支持双向文字和发送图片到电脑。",13,muted),2)
         row(p,"GitHub Token",if(Updater.configured(a))"已配置" else "未设置"){
             dialog.dismiss()
             sheet("自定义 GitHub Token"){d,box->
@@ -282,9 +304,17 @@ private class Surface(val a: Activity) {
         },
             LinearLayout.LayoutParams(dp(68),dp(68)).apply {gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(22)})
         var taps=0
+        var previousTap=0L
+        var tip:Toast?=null
         p.append(text("Codex Box",24,ink,true).apply {
             gravity=Gravity.CENTER
-            tap { if(++taps==5){a.prefs().edit().putBoolean("developerMode",true).apply()
+            tap {
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(now-previousTap>1400L)taps=0
+                previousTap=now;taps++
+                tip?.cancel()
+                if(taps in 3..4)tip=Toast.makeText(a,"再点击"+(5-taps)+"次",Toast.LENGTH_SHORT).also{it.show()}
+                if(taps==5){a.prefs().edit().putBoolean("developerMode",true).apply()
                 d.dismiss();a.main("render");developer()} }
         },10)
         p.append(text("查看 Codex 额度与对话，远程控制电脑",14,muted).apply {gravity=Gravity.CENTER},6)
@@ -326,10 +356,13 @@ private class Surface(val a: Activity) {
         caption(p,"退出控制后")
         val exit=column()
         for((key,label) in listOf("exitMute" to "受控端静音","exitLock" to "锁定受控端")){
-            val switch=SoftSwitch(a,!demo&&a.prefs().getBoolean(key,false)){
-                if(!demo){a.prefs().edit().putBoolean(key,it).apply();Link.exitChanged()}
-            }.apply {contentDescription=label}
-            row(exit,label,extra=switch){switch.toggle()}
+            lateinit var item:TextView
+            item=button(label,!demo&&a.prefs().getBoolean(key,false)){
+                val next=!item.isSelected
+                style(item,next,animate=true)
+                if(!demo){a.prefs().edit().putBoolean(key,next).apply();Link.exitChanged()}
+            }
+            exit.append(item,8)
         }
         p.append(exit,4)
         p.append(waiting,12)
@@ -352,7 +385,7 @@ private class Surface(val a: Activity) {
                     demo -> "示例预览"
                     busy -> "等待电脑确认显示状态…"
                     Remote.startingSound() || (Remote.playing() && !Remote.audible()) -> "正在连接声音…"
-                    else -> "显示可单独开启，离开前台或断线会自动恢复。关闭显示器需单屏支持 DDC/CI。\n声音需进入电脑控制。退出或连接中断后执行所选操作。"
+                    else -> "新版电脑端断线后保持显示设置，点已选项或在电脑按 Ctrl + Alt + F11 恢复。熄屏需单屏 DDC/CI。\n声音需进入电脑控制。退出或连接中断后执行所选操作。"
                 }
                 if(waiting.text!=info)waiting.text=info
                 p.postDelayed(this,120)

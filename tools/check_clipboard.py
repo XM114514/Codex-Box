@@ -26,8 +26,11 @@ public class View {
 }
 """,
 "android/content/Context":"public class Context {}",
+"android/content/SharedPreferences":"public interface SharedPreferences {boolean getBoolean(String key,boolean d);}",
 "android/app/Activity": """
 public class Activity extends android.content.Context {
+    public boolean enable=true;
+    public android.content.SharedPreferences getSharedPreferences(String s,int mode){return (key,d)->enable;}
     public android.content.ContentResolver getContentResolver(){return new android.content.ContentResolver();}
     public final android.content.ClipboardManager board=new android.content.ClipboardManager();
     public <T>T getSystemService(Class<T> kind){return kind.cast(board);}
@@ -155,10 +158,10 @@ public class ClipTest {
         v.next.run();assert b.reads==0&&b.listener!=null;
         b.setPrimaryClip(ClipData.newPlainText("","hi"));
         v.next.run();assert Link.received.getString("put").equals("aGk=");
-        Link.reply.put("text","cGM=");
+        Link.reply.put("text","cGM=").put("delivery",42);
         v.next.run();assert !Link.received.has("put");
         assert b.getPrimaryClip().getItemAt(0).getText().equals("pc");
-        Link.reply.remove("text");v.next.run();assert !Link.received.has("put");
+        Link.reply.remove("text");v.next.run();assert !Link.received.has("put");assert Link.received.getInt("received")==42;
         ClipData password=ClipData.newPlainText("","ignore");
         password.desc.extras.sensitive=true;
         int before=b.reads;b.setPrimaryClip(password);v.next.run();
@@ -177,6 +180,9 @@ public class ClipTest {
         ClipboardSync.manual(a,v,false);v.next.run();assert Link.received.has("put");
         v.listener.onViewDetachedFromWindow(v);
         assert v.next==null&&b.listener==null;
+        a.enable=false;
+        ClipboardSync.resumed(v,new Link());v.next.run();assert b.listener==null;
+        a.enable=true;
         v.focus=false;
         ClipboardSync.resumed(v,new Link());
         ClipboardSync.manual(a,v,true);
@@ -189,7 +195,7 @@ public class ClipTest {
 }
 """
 }
-cp = os.pathsep.join(['.work/android/java1150','.work/deps/json-test.jar'])
+cp = os.pathsep.join(['.work/android/java1160','.work/deps/json-test.jar'])
 with TemporaryDirectory(dir='.work') as folder:
     files=[]
     for name,src in sources.items():

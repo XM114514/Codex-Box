@@ -9,6 +9,48 @@ use windows_sys::Win32::{
 };
 
 const LIMIT: usize = 8192;
+// The tray thread pumps messages. Subscribe to notifications only while the
+// paired device has an active clipboard session. Never put contents in the event.
+use std::sync::atomic::{AtomicU32, Ordering};
+static NOTIFICATIONS: AtomicU32 = AtomicU32::new(0);
+pub fn notification() {
+    NOTIFICATIONS.fetch_add(1, Ordering::Relaxed);
+}
+pub struct Listener(HWND);
+impl Listener {
+    pub fn new() -> Self {
+        unsafe {
+            let w = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                null_mut(),
+                std::ptr::null(),
+            );
+            if !w.is_null() {
+                AddClipboardFormatListener(w);
+            }
+            Self(w)
+        }
+    }
+}
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                RemoveClipboardFormatListener(self.0);
+                DestroyWindow(self.0);
+            }
+        }
+    }
+}
 const TEXT: u32 = 13; // CF_UNICODETEXT
 fn valid(text: &str) -> bool {
     !text.is_empty() && text.len() <= LIMIT && !text.contains('\0')
@@ -247,9 +289,20 @@ impl Photo {
 pub struct Bridge {
     id: String,
     seen: u32,
+    events: u32,
+    delivered: u32,
+    pending: Option<(u32, String)>,
+    active: bool,
     photo: Photo,
 }
 impl Bridge {
+    pub fn begin(&mut self) {
+        if !self.active {
+            self.events = NOTIFICATIONS.load(Ordering::Relaxed);
+            self.seen = System.revision();
+            self.active = true;
+        }
+    }
     pub fn exchange(&mut self, params: &Value) -> Value {
         self.process(params, &System)
     }
@@ -257,10 +310,22 @@ impl Bridge {
         if self.id.is_empty() || params["session"].as_str() != Some(&self.id) {
             self.photo = Photo::default();
             self.id = format!("{:016x}", rand::random::<u64>());
-            self.seen = board.revision();
+            if !self.active {
+                self.events = NOTIFICATIONS.load(Ordering::Relaxed);
+                self.seen = board.revision();
+                self.active = true;
+            }
             return json!({"session":self.id});
         }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(delivery, _)| params["received"] == *delivery)
+        {
+            self.pending = None;
+        }
         if params.get("image").is_some() {
+            self.pending = None;
             match self.photo.chunk(params, board) {
                 Some(Ok(seq)) => {
                     if let Some(v) = seq {
@@ -286,19 +351,38 @@ impl Bridge {
                 return json!({"session":self.id,"invalid":true});
             };
             match board.write(&text) {
-                Ok(revision) => self.seen = revision,
+                Ok(revision) => {
+                    self.pending = None;
+                    self.seen = revision;
+                    self.events = NOTIFICATIONS.load(Ordering::Relaxed);
+                }
                 Err(()) => return json!({"session":self.id,"busy":true}),
             }
         }
         let now = board.revision();
-        if now != 0
-            && (now != self.seen || params["pull"] == true)
-            && let Ok(value) = board.read()
-        {
-            self.seen = now;
-            if let Some(text) = value {
-                return json!({"session":self.id,"text":STANDARD.encode(text)});
+        let events = NOTIFICATIONS.load(Ordering::Relaxed);
+        if (now != 0 && now != self.seen) || events != self.events || params["pull"] == true {
+            let Ok(value) = board.read() else {
+                return json!({"session":self.id,"busy":true});
+            };
+            self.events = events;
+            // Delayed rendering can increment the sequence while GetClipboardData runs.
+            let after = board.revision();
+            if now != self.seen || now != after || params["pull"] == true || now == 0 {
+                self.seen = now;
+                self.pending = None;
+                if let Some(text) = value {
+                    let encoded = STANDARD.encode(text);
+                    if params["confirm"] != true {
+                        return json!({"session":self.id,"text":encoded});
+                    }
+                    self.delivered = self.delivered.wrapping_add(1).max(1);
+                    self.pending = Some((self.delivered, encoded));
+                }
             }
+        }
+        if let Some((delivery, text)) = &self.pending {
+            return json!({"session":self.id,"text":text,"delivery":delivery});
         }
         json!({"session":self.id})
     }
@@ -390,6 +474,23 @@ mod tests {
         b.write("after reconnect").unwrap();
         assert_ne!(Bridge::default().process(&push, &b), token);
         assert_eq!(b.text.borrow().as_str(), "after reconnect");
+    }
+    #[test]
+    fn resend_until_applied_and_replace_stale() {
+        let b = Fake::default();
+        let mut c = Bridge::default();
+        let mut p = c.process(&json!({}), &b);
+        p["confirm"] = true.into();
+        b.write("A").unwrap();
+        let a = c.process(&p, &b);
+        assert_eq!(a["text"], "QQ==");
+        assert_eq!(c.process(&p, &b), a);
+        b.write("B").unwrap();
+        p["received"] = a["delivery"].clone();
+        let newer = c.process(&p, &b);
+        assert_eq!(newer["text"], "Qg==");
+        p["received"] = newer["delivery"].clone();
+        assert!(c.process(&p, &b)["text"].is_null());
     }
     #[test]
     fn rejects_non_text_and_oversize_before_write() {

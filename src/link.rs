@@ -82,7 +82,7 @@ struct Session {
     forgotten: bool,
     record: Option<crate::pairing::Pair>,
     sound: Option<crate::audio::Sound>,
-    shield: Option<crate::privacy::Shield>,
+    uu_started: Option<Instant>,
     clipboard: crate::clipboard::Bridge,
     exit: ExitPlan,
     control: String,
@@ -110,7 +110,7 @@ impl Session {
             forgotten: false,
             record: None,
             sound: None,
-            shield: None,
+            uu_started: None,
             clipboard: Default::default(),
             exit: Default::default(),
             control: String::new(),
@@ -148,13 +148,12 @@ impl Session {
         if mute && !crate::audio::mute() {
             self.note = "未能静音，请检查默认扬声器".into();
         }
-        if lock && crate::host::action(&mut self.shield, "lock", false).is_err() {
+        if lock && crate::host::action(&mut None, "lock", false).is_err() {
             self.note = "退出后锁屏失败".into();
         }
     }
     fn revoke_desktop(&mut self) {
         self.sound = None;
-        self.shield = None;
         self.allowed = false;
         self.streaming = false;
         self.finish_control();
@@ -266,6 +265,11 @@ impl Service {
             initial.secret = p.token.clone();
             initial.note = "已记住手机，等待安全重连".into();
         }
+        if storage.is_some() {
+            let read = record.as_ref().is_some_and(|r| r.control && r.reading);
+            crate::settings::reading(read);
+            crate::settings::agent(record.as_ref().is_some_and(|r| r.agent));
+        }
         initial.storage = storage;
         initial.record = record;
         let credentials = Arc::new((der.to_vec(), private.clone()));
@@ -339,11 +343,43 @@ impl Service {
         let _ = self.stop.send(true);
         let _ = self.worker.await;
     }
+    pub fn permission(&self, action: &str) {
+        let mut s = self.session.lock().unwrap();
+        let Some(pair) = s.record.as_mut() else {
+            return;
+        };
+        match action {
+            "reading-on" if pair.control => pair.reading = true,
+            "reading-off" => {
+                pair.reading = false;
+                pair.agent = false;
+            }
+            "agent-on" if pair.control && pair.reading => pair.agent = true,
+            "agent-off" => pair.agent = false,
+            _ => return,
+        }
+        let (read, send) = (pair.reading, pair.agent);
+        if s.persist().is_ok() {
+            crate::settings::reading(read);
+            crate::settings::agent(send);
+        } else {
+            crate::settings::reading(false);
+            if let Some(r) = s.record.as_mut() {
+                r.reading = false;
+                r.agent = false;
+            }
+            s.note = "权限保存失败，请检查本机存储并重新授权".into();
+            let _ = crate::pairing::forget();
+        }
+    }
     pub fn set_clipboard(&self, enable: bool) {
         let mut s = self.session.lock().unwrap();
         if let Some(record) = s.record.as_mut() {
             record.clipboard = enable;
             s.clipboard = Default::default();
+            if enable && s.streaming {
+                s.clipboard.begin();
+            }
             if s.persist().is_err() {
                 if let Some(record) = s.record.as_mut() {
                     record.clipboard = false;
@@ -367,10 +403,13 @@ impl Service {
             }
         } else {
             s.revoke_desktop();
+            let _ = crate::privacy::action("normal", true);
             crate::settings::reading(false);
             s.note = "已撤销此手机的控制权限".into();
             if let Some(r) = s.record.as_mut() {
                 r.clipboard = false;
+                r.reading = false;
+                r.agent = false;
                 r.control = false
             }
             if s.persist().is_err() {
@@ -492,6 +531,9 @@ async fn stream_desktop(
         s.exit.lock = prefs & 2 != 0;
         s.generation = s.generation.wrapping_add(1);
         s.streaming = true;
+        if s.record.as_ref().is_some_and(|r| r.clipboard) {
+            s.clipboard.begin();
+        }
         s.note = "手机正在查看主屏幕，可操作键盘和鼠标".into();
     }
     let (mut sink, mut source) = ws.split();
@@ -520,10 +562,6 @@ async fn stream_desktop(
             let mut s = state.lock().unwrap();
             if s.current == id && s.allowed && s.streaming {
                 s.exit.viewed = true;
-            }
-            if s.current == id && s.shield.as_mut().is_some_and(|guard| !guard.renew()) {
-                s.shield = None;
-                s.note = "防窥已结束，请核对本地显示器".into();
             }
         }
         Ok::<(), anyhow::Error>(())
@@ -563,7 +601,6 @@ async fn stream_desktop(
         let mut s = state.lock().unwrap();
         if s.current == id && s.allowed {
             s.sound = None;
-            s.shield = None;
             s.streaming = false;
             if s.exit.ending || s.control.is_empty() {
                 s.finish_control();
@@ -750,6 +787,8 @@ async fn serve(
                 token: token.clone(),
                 control: false,
                 clipboard: false,
+                reading: false,
+                agent: false,
             });
             if let Err(err) = s.persist() {
                 s.record = None;
@@ -863,26 +902,30 @@ async fn serve(
                             let mut s=state.lock().unwrap();
                             if s.current==id && s.record.is_some() && s.storage.as_ref().is_some_and(|p|std::fs::remove_file(p).is_ok()){
                                 s.revoke_desktop();
-                                s.record=None;
+                                s.record=None;let _=crate::privacy::action("normal",true);
                                 s.secret.clear();
                                 crate::settings::reading(false);s.forgotten=true;
                                 serde_json::json!({"id":request["id"],"result":{"removed":true}})
                             }else{serde_json::json!({"id":request["id"],"error":{"code":-32003,"message":"解除失败"}})}
                         }else if request["method"]=="box/display" && !request["id"].is_null(){
-                            let mut s=state.lock().unwrap();
-                            let renew=s.current==id && s.allowed && s.record.is_some() && !s.streaming;
-                            let mode=s.shield.as_mut().and_then(|g|{
-                                if !g.running(){return None}
-                                if renew && request["params"]["renew"]==g.mode && !g.renew(){return None}
-                                Some(g.mode)
-                            }).unwrap_or("normal");
-                            serde_json::json!({"id":request["id"],"result":{"displayMode":mode,"streaming":s.streaming,"standalone":true}})
+                            let s=state.lock().unwrap();
+                            let mode=crate::privacy::current();
+                            serde_json::json!({"id":request["id"],"result":{"displayMode":mode,"streaming":s.streaming,"standalone":true,"retained":true}})
+                        }else if request["method"]=="box/launchUU" && !request["id"].is_null(){
+                            let allowed={
+                                let mut s=state.lock().unwrap();
+                                let ok=s.current==id && s.allowed && s.record.is_some() && s.uu_started.is_none_or(|t| t.elapsed().as_secs()>=8);
+                                if ok {s.uu_started=Some(Instant::now())}
+                                ok
+                            };
+                            let ok=allowed && tokio::task::spawn_blocking(crate::host::launch_uu).await.unwrap_or(false);
+                            serde_json::json!({"id":request["id"],"result":{"accepted":ok,"allowed":allowed}})
                         }else if request["method"]=="box/control" && !request["id"].is_null(){
-                            let mut s=state.lock().unwrap();
+                            let s=state.lock().unwrap();
                             let name=request["params"]["action"].as_str().unwrap_or_default();
                             let result=if s.allowed && s.current==id && s.record.is_some(){
                                 let display_allowed=s.streaming || request["params"]["standalone"]==true;
-                                crate::host::action(&mut s.shield,name,display_allowed)
+                                crate::privacy::action(name,display_allowed)
                             }else{Err(anyhow::anyhow!("请在电脑上允许此手机控制"))};
                             match result{
                                 Ok(v)=>serde_json::json!({"id":request["id"],"result":v}),

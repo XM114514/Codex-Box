@@ -24,7 +24,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
     private long stamp=System.currentTimeMillis();
     private boolean closed,decoding,subscribed,needsCheck;
     private ClipImage photo;
-    private int manual;
+    private int manual,delivery,received;
     private long requestedAt;
     private static final int CHUNK=9216;
     private ClipboardSync(Activity a,View v){
@@ -66,6 +66,9 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         c.requestedAt=System.nanoTime();
         // The sheet still owns window focus. Resume the exchange after its dismissal.
     }
+    private boolean enabled(){
+        return activity.getSharedPreferences("appearance",0).getBoolean("clipSync",true);
+    }
     private boolean focused(){
         return !closed&&!activity.isDestroyed()&&!activity.isFinishing()&&desktop.isShown()&&desktop.hasWindowFocus();
     }
@@ -75,7 +78,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         subscribed=enable;
     }
     private void reset(){
-        listen(false);session="";pending=echo=incoming=null;photo=null;decoding=false;revision++;
+        listen(false);session="";delivery=received=0;pending=echo=incoming=null;photo=null;decoding=false;revision++;
         needsCheck=false;stamp=System.currentTimeMillis();
     }
     @Override public void onViewAttachedToWindow(View v){}
@@ -83,7 +86,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         closed=true;serial++;reset();v.removeCallbacks(this);v.removeOnAttachStateChangeListener(this);
     }
     @Override public void onPrimaryClipChanged(){
-        if(focused()&&!session.isEmpty()&&epoch==Link.epoch()&&ready())capture(false,true);
+        if(enabled()&&focused()&&!session.isEmpty()&&epoch==Link.epoch()&&ready())capture(false,true);
     }
     private boolean capture(boolean force,boolean event){
         try{
@@ -132,11 +135,23 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         String value=incoming;
         echo=value;
         board.setPrimaryClip(ClipData.newPlainText("Codex Box",value));
-        incoming=null;
+        if(focused()){
+            ClipData actual=board.getPrimaryClip();
+            if(actual!=null&&actual.getItemCount()==1&&actual.getItemAt(0).getText()!=null&&value.contentEquals(actual.getItemAt(0).getText())){
+                received=delivery;incoming=null;
+                ClipDescription desc=board.getPrimaryClipDescription();
+                if(desc!=null)stamp=Math.max(stamp,desc.getTimestamp());
+            }
+        }
     }
     private void again(long delay){if(!closed)desktop.postDelayed(this,delay);}
     @Override public void run(){
         if(closed)return;
+        if(!enabled()){
+            if(manual!=0)Remote.show(activity,"请在安卓开发者模式打开同步剪贴板");
+            if(!session.isEmpty())reset();
+            manual=0;again(700);return;
+        }
         if(manual!=0&&System.nanoTime()-requestedAt>10000000000L){
             manual=0;Remote.show(activity,"同步等待超时，请检查电脑同步开关与串流状态");
         }
@@ -164,6 +179,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         ClipImage image=photo;
         JSONObject params=Remote.args("session",session);
         try{
+            params.put("confirm",true).put("received",received);
             if(!session.isEmpty()&&action==2)params.put("pull",true);
             if(sent!=null)params.put("put",sent);
             if(image!=null){
@@ -180,6 +196,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
         java.util.function.Consumer<JSONObject> callback=result->{
             if(request!=serial)return;
             ++serial;desktop.removeCallbacks(timeout);
+            if(!enabled()){reset();again(700);return;}
             boolean fast=false;
             try{
                 String key=result==null?"":result.optString("session","");
@@ -188,7 +205,7 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
                         if(action!=0)manual=action;
                         again(400);return;
                     }
-                    if(manual!=0||action!=0)Remote.show(activity,"请在电脑设置中开启同步剪贴板并保持控制连接");
+                    if(manual!=0||action!=0)Remote.show(activity,"请在电脑开发者功能中开启同步剪贴板并保持控制连接");
                     manual=0;
                     if(result!=null&&result.optBoolean("enabled",true)==false && focused())reset();
                 }else if(!session.equals(key)){
@@ -217,12 +234,15 @@ public final class ClipboardSync implements Runnable, ClipboardManager.OnPrimary
                     String encoded=result.optString("text","");
                     if(!encoded.isEmpty()&&encoded.length()<=10924){
                         String text=new String(Base64.decode(encoded,Base64.DEFAULT),StandardCharsets.UTF_8);
-                        if(valid(text)){incoming=text;apply();}
+                        if(valid(text)){
+                            delivery=result.optInt("delivery",0);
+                            if(delivery==0||delivery!=received){incoming=text;apply();}
+                        }
                     }else if(action==2)Remote.show(activity,"电脑剪贴板中没有可同步的文字");
                 }
             }catch(Exception ignored){if(action!=0)Remote.show(activity,"请重新同步剪贴板");}
             if(result!=null&&result.optBoolean("busy",false)&&action!=0)manual=action;
-            again(fast?5:session.isEmpty()?700:260);
+            again(fast?5:session.isEmpty()?700:155);
         };
         if(link==null)Link.call("box/clipboard",params,callback);
         else Link.callOn(link,"box/clipboard",params,callback);

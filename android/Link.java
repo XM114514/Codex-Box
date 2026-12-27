@@ -39,6 +39,7 @@ public final class Link implements X509TrustManager {
     private static boolean bound,paused,canRemove;
     static boolean bound(){return bound;}
     static boolean paused(){return paused;}
+    static Activity owner(){return screen.get();}
     static boolean online(){return flag("getReady");}
     static boolean flag(String method){
         try{Object server=live.get();return server!=null&&(Boolean)server.getClass().getMethod(method).invoke(server);}
@@ -430,6 +431,7 @@ public final class Link implements X509TrustManager {
         submit=new WeakReference<>(panel.getChildAt(panel.getChildCount()-1));
     }
     public static void scanResult(Activity a,int request,int result,android.content.Intent data){
+        if(request==8494){Reader.dictation(a,result,data);return;}
         if(request==8493&&result==Activity.RESULT_OK&&data!=null){
             String[] w=Wake.parse(data.getStringExtra("box"));
             if(w!=null){
@@ -458,6 +460,7 @@ public final class Link implements X509TrustManager {
         String nonce = String.format(Locale.ROOT,"%016x",new SecureRandom().nextLong());
         byte[] query = ("CODEXBOX/2 FIND "+nonce).getBytes(StandardCharsets.US_ASCII);
         try (DatagramSocket sock = new DatagramSocket()) {
+            LocalRoute.discovery(sock);
             sock.setBroadcast(true);
             sock.setSoTimeout(200);
             Set<InetAddress> targets = new LinkedHashSet<>();
@@ -524,6 +527,11 @@ public final class Link implements X509TrustManager {
         Options.device(info);
         canRemove=info.optBoolean("canUnpair",false);
         paused=false;
+        final int snapshot=connectionEpoch;
+        ui.postDelayed(()->{
+            Activity a=screen.get();
+            if(snapshot==connectionEpoch&&a!=null&&!a.isDestroyed()&&online())Remote.sync(a);
+        },450);
         waiting=false;detail=info;running=state(info);lastPoll=0;
         computer=info.optString("name","").trim();
         if(computer.isEmpty())computer=info.optString("ipv4",target);

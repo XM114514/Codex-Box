@@ -32,7 +32,7 @@ def lookup(label, *, tap=False):
                 continue
         for node in root.iter('node'):
             attrs=node.attrib
-            if label in ('隐藏邮箱','锁定受控端','受控端静音') and attrs.get('checkable')!='true':
+            if label in ('隐藏邮箱',) and attrs.get('checkable')!='true':
                 continue
             if label in (attrs.get('text'),attrs.get('content-desc')):
                 if tap:
@@ -123,9 +123,9 @@ if __name__=='__main__':
         assert lookup('隐私屏保')['selected']=='false'
         shell('input','swipe',520,1610,520,930,360)
         tap('受控端静音')
-        assert lookup('受控端静音')['checked']=='true'
+        assert lookup('受控端静音')['selected']=='true'
         tap('锁定受控端')
-        assert lookup('锁定受控端')['checked']=='true'
+        assert lookup('锁定受控端')['selected']=='true'
         tap('取消')
         tap('远程关机')
         lookup('确认关闭电脑？')
@@ -138,10 +138,10 @@ if __name__=='__main__':
         tap('电脑控制')
         lookup('远程桌面画面')
         tap('键盘')
-        lookup('电脑快捷键')
-        lookup('回车')
+        time.sleep(2)
+        assert 'mInputShown=true' in shell('dumpsys','input_method'), 'IME not visible'
         shell('input','text','hello')
-        tap('完成')
+        shell('input','keyevent','KEYCODE_BACK')
         lookup('远程桌面画面')
         print('Native IME opened and dismissed in offline preview',flush=True)
     finally:

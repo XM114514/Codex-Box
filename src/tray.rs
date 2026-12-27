@@ -138,7 +138,7 @@ pub fn run() -> Result<()> {
     }
     let bus = crate::core::start();
     let menu = Menu::new();
-    let info = MenuItem::new("Codex Box  ·  0.7.0", false, None);
+    let info = MenuItem::new("Codex Box  ·  0.8.0", false, None);
     let revoke = MenuItem::new("停止共享并撤销控制", false, None);
     let open = MenuItem::new("打开管理面板", true, None);
     let toggle = MenuItem::new("暂停连接", true, None);
@@ -192,6 +192,7 @@ pub fn run() -> Result<()> {
     }));
     let mut child = None;
     let mut shown = String::new();
+    let mut clip = None;
     let tick = unsafe { SetTimer(null_mut(), 0, 800, None) };
     if !std::env::args().any(|v| v == "--tray") {
         post(WAKE);
@@ -201,6 +202,9 @@ pub fn run() -> Result<()> {
         if got <= 0 {
             break;
         }
+        if msg.message == WM_CLIPBOARDUPDATE {
+            crate::clipboard::notification();
+        }
         if msg.hwnd.is_null() && msg.message == WM_TIMER && msg.wParam == tick {
             if unsafe { WaitForSingleObject(event, 0) } == WAIT_OBJECT_0 {
                 post(WAKE)
@@ -208,6 +212,11 @@ pub fn run() -> Result<()> {
             let data = bus.state.borrow().clone();
             if let Ok(s) = serde_json::from_str::<serde_json::Value>(&data) {
                 let running = s["link"]["running"] == true;
+                if s["link"]["streaming"] == true && s["link"]["clipboard"] == true {
+                    clip.get_or_insert_with(crate::clipboard::Listener::new);
+                } else {
+                    clip = None;
+                }
                 let state = if !running {
                     "连接已暂停"
                 } else if s["link"]["streaming"] == true {

@@ -223,7 +223,7 @@ fn list(root: &Path, off: u64) -> Result<Value> {
             } else {
                 &r[4]
             };
-            list.push(json!({"id":r[0],"title":r[1],"time":num(&r[2]),"project":group,"archived":r[5]=="1","pin":r[6]=="1"}));
+            list.push(json!({"id":r[0],"title":r[1],"time":num(&r[2]),"project":group,"inProject":!r[4].is_empty(),"archived":r[5]=="1","pin":r[6]=="1"}));
         }
     }
     Ok(

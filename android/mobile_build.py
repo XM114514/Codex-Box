@@ -64,6 +64,14 @@ def hooks(smali, edit, escape):
     insert_after(console,'.method private final openDesktop()V',
         'invoke-virtual {v2, v3, v4}, Landroid/widget/FrameLayout;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V',
         'invoke-static {p0, v3}, Lbox/mobile/ClipboardSync;->start(Landroid/app/Activity;Landroid/view/View;)V')
+    for file,request in [('AppServer','v0'),('DesktopPipe','v1')]:
+        send='invoke-virtual {v2, '+request+', v3}, Lokhttp3/OkHttpClient;->newWebSocket(Lokhttp3/Request;Lokhttp3/WebSocketListener;)Lokhttp3/WebSocket;'
+        edit(smali/(file+'.smali'),[(send,'invoke-static {v2}, Lbox/mobile/LocalRoute;->client(Ljava/lang/Object;)Ljava/lang/Object;\n    move-result-object v2\n    check-cast v2, Lokhttp3/OkHttpClient;\n    '+send)])
+    insert_after(console,'.method private final setDeskImmersive(Z)V','.locals 2',
+        'invoke-static {p0, p1}, Lbox/mobile/LocalRoute;->immersive(Landroid/app/Activity;Z)V')
+    insert_after(main,'.method private static final render$lambda$3(Landroid/view/View;Landroid/view/WindowInsets;)Landroid/view/WindowInsets;','.locals 4',
+        'invoke-static {p0, p1}, Lbox/mobile/LocalRoute;->desktopInsets(Landroid/view/View;Landroid/view/WindowInsets;)Z\n    move-result v0\n    if-eqz v0, :regular_insets\n    return-object p1\n    :regular_insets')
+    edit(smali/'DesktopSurface.smali',[('const v12, -0xf2e8d7','const v12, -0x1000000')])
     pane = smali/'DesktopPane.smali'
     raw = pane.read_text(encoding='utf8')
     hook = ('iget-object p0, p0, Lcn/elaina/codexbox/DesktopPane;->typeText:Lkotlin/jvm/functions/Function0;\n\n'
@@ -98,7 +106,7 @@ def compile_ui(root, android, zxing, build, run):
         ('easing','https://dl.google.com/dl/android/maven2/androidx/compose/animation/animation-core-android/1.8.3/animation-core-android-1.8.3.aar',
          '24a964ca12d87a5e0cb15a084ec80a7da5588e49ed2a7195c4a640916bc08917',
          ['androidx/compose/animation/core/Easing.class'])]
-    classes = build / 'java1150'
+    classes = build / 'java1160'
     if classes.exists():
         if classes.resolve().parent != build.resolve() or classes.is_symlink():
             raise ValueError('Unexpected class output path')

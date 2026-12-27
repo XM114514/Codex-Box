@@ -89,7 +89,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
             link.error = "未找到局域网网卡，请接入以太网或 Wi-Fi 后刷新".into()
         }
         writer.send_replace(
-            json!({"settings":power.snapshot(),"adapters":list,"selected":selected,"link":link,"light":light,"update":crate::update::snapshot()}).to_string(),
+            json!({"privacy":crate::privacy::current(),"settings":power.snapshot(),"adapters":list,"selected":selected,"link":link,"light":light,"update":crate::update::snapshot()}).to_string(),
         );
         let action = tokio::select! {
             r=rx.recv()=>match r{Some(a)=>a,None=>break},
@@ -102,8 +102,14 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 enabled = service.is_none();
                 restart = true
             }
-            "agent-on" | "agent-off" => crate::settings::agent(action == "agent-on"),
-            "reading-on" | "reading-off" => crate::settings::reading(action == "reading-on"),
+            "agent-on" | "agent-off" | "reading-on" | "reading-off" => {
+                if let Some(s) = &service {
+                    s.permission(&action);
+                }
+            }
+            "restore-display" => {
+                let _ = crate::privacy::action("normal", true);
+            }
             "auto-on" | "auto-off" => crate::settings::startup(&action),
             "sleep-on" | "sleep-off" => power.set(action == "sleep-on"),
             "wake-check" => {
@@ -119,6 +125,7 @@ async fn run(mut rx: mpsc::UnboundedReceiver<String>, writer: watch::Sender<Stri
                 restart = true
             }
             "unpair" if service.is_some() => {
+                let _ = crate::privacy::action("normal", true);
                 crate::settings::reading(false);
                 if let Some(old) = service.take() {
                     old.shutdown().await

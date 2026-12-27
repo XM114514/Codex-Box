@@ -37,6 +37,22 @@ final class Reader extends WebViewClient {
         identity=current;
         return who;
     }
+    private static java.lang.ref.WeakReference<Reader> listening=new java.lang.ref.WeakReference<>(null);
+    private static final String SPEECH=android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH;
+    private void dictate(){
+        try{
+            listening=new java.lang.ref.WeakReference<>(this);
+            a.startActivityForResult(new Intent(SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM),8494);
+        }catch(Exception e){listening.clear();Remote.show(a,"系统未提供听写服务，请使用输入法的语音键");}
+    }
+    static void dictation(Activity activity,int result,Intent data){
+        Reader r=listening.get();listening.clear();
+        if(r==null||r.closed||r.a!=activity||r.epoch!=Link.epoch()||result!=Activity.RESULT_OK||data==null)return;
+        ArrayList<String> words=data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+        if(words!=null&&!words.isEmpty()&&r.port!=null)
+            r.port.postMessage(new WebMessage(args("dictation",words.get(0)).toString()));
+    }
     private static final String HOST="reader.invalid";
     private static final String BASE="https://"+HOST;
     static void open(Activity a){new Reader(a);}
@@ -60,7 +76,7 @@ final class Reader extends WebViewClient {
         dialog.setOnDismissListener(d->{closed=true;if(port!=null)port.close();view.stopLoading();view.destroy();media.clear();cloud.clear();});
         dialog.show();
         if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        view.loadUrl(BASE+"/index.html?dark="+Sheet.dark(a));
+        view.loadUrl(BASE+"/index.html?dark="+Sheet.dark(a)+"&host="+Uri.encode(Link.label(a)));
         view.postDelayed(new Runnable(){public void run(){
             if(closed)return;
             if(identity!=null)Link.call("box/library",args("op","account"),d->{
@@ -121,6 +137,7 @@ final class Reader extends WebViewClient {
         if(!r.isForMainFrame())return true;
         if(own(uri)){
             if("/close".equals(uri.getPath()))dialog.dismiss();
+            if(r.hasGesture()&&"/dictate".equals(uri.getPath()))dictate();
             if(r.hasGesture()&&uri.getPath().startsWith("/save/"))save(uri.getLastPathSegment());
         }else if(r.hasGesture()&&"https".equals(uri.getScheme())){
             try{a.startActivity(new Intent(Intent.ACTION_VIEW,uri));}catch(Exception ignored){}

@@ -87,7 +87,7 @@ final class Portraits {
             c.setRequestProperty("Authorization","Bearer "+token);
             c.setRequestProperty("ChatGPT-Account-Id",id);
             c.setRequestProperty("Accept","application/json");
-            c.setRequestProperty("User-Agent","CodexBox/1.15.0 (Android)");
+            c.setRequestProperty("User-Agent","CodexBox/1.16.0 (Android)");
             int status=c.getResponseCode();
             if(status==401||status==403)throw new Failure("账号资料接口拒绝访问，请先刷新账号登录状态");
             if(status==429)throw new Failure("账号资料接口请求过于频繁，请稍后再试");

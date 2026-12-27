@@ -3,12 +3,9 @@ import DOMPurify from 'dompurify'
 import renderMath from 'katex/contrib/auto-render'
 import 'katex/dist/katex.min.css'
 import './reader.css'
-const $=id=>document.getElementById(id)
+import {$,el,icon,button,host,title,item,menu,closeMenu,menuBack,paintComposer,environment} from './remote-ui.js'
 const dark=new URLSearchParams(location.search).get('dark')==='true'
 document.documentElement.classList.toggle('dark',dark)
-function el(tag,text,cls){
- const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e
-}
 let seq=0,filter='all',rows=[],opened=null,lastSettings={},turn='',seen=new Set(),latest=0,diagram=0,interval
 function when(ms,long=false){
  if(!ms)return ''
@@ -26,22 +23,46 @@ async function api(op,id='',offset=0){
  if(d.error)throw Error(d.error)
  return d
 }
+const collapsed=new Set()
+const truncate=(t,n=60)=>t.length>n?t.slice(0,n)+'…':t
 function draw(){
  const q=$('search').value.trim().toLowerCase(),project=$('projects').value
  const matching=rows.filter(r=>(filter==='archive'?r.archived:!r.archived&&(filter==='all'||!!r.cloud===(filter==='cloud')))&&(!project||project===r.project)&&[r.title,r.project].join(' ').toLowerCase().includes(q))
  const list=$('list');list.replaceChildren()
- for(const row of matching.sort((a,b)=>Number(!!b.pin)-Number(!!a.pin)||b.time-a.time)){
-  const b=el('button',null,'row')
-  b.append(el('strong',row.title||'未命名对话'))
-  const line=el('small')
-  line.append(el('em',row.cloud?'Chat':'Codex'),el('span',(row.pin?'置顶 · ':'')+(row.project||'本地')),el('small',when(row.time)))
-  b.append(line);b.onclick=()=>openThread(row);list.append(b)
+ const groups=new Map(),recent=[],pinned=[]
+ for(const r of matching.sort((a,b)=>b.time-a.time)){
+  if(r.pin){pinned.push(r);continue}
+  if(r.cloud||!r.project||r.inProject===false){recent.push(r);continue}
+  if(!groups.has(r.project))groups.set(r.project,[])
+  groups.get(r.project).push(r)
  }
+ function thread(r){
+  const b=button(r.title||'未命名对话',r.cloud?'cloud':null,()=>openThread(r),'row')
+  b.title=[r.project,when(r.time,true)].filter(Boolean).join(' · ')
+  return b
+ }
+ if(pinned.length)list.append(el('h2','置顶'),...pinned.map(thread))
+ if(groups.size)list.append(el('h2','项目'))
+ for(const [name,entries] of groups){
+  const head=el('div',null,'folder'),body=el('div',null,'nested')
+  const toggle=button(name,'folder',()=>{if(collapsed.has(name))collapsed.delete(name);else collapsed.add(name);paint()})
+  toggle.append(icon('expand'))
+  const create=el('button');create.append(icon('edit'));create.setAttribute('aria-label','在 '+name+' 新建')
+  create.onclick=()=>fresh(name)
+  function paint(){
+   body.hidden=collapsed.has(name)&&!q
+   toggle.setAttribute('aria-expanded',String(!body.hidden))
+  }
+  if(filter==='archive')create.hidden=true
+  head.append(toggle,create);body.append(...entries.map(thread));paint()
+  list.append(head,body)
+ }
+ if(recent.length)list.append(el('h2',filter==='archive'?'已归档':'最近'),...recent.map(thread))
  if(!matching.length)list.append(el('p','没有符合条件的对话','meta'))
 }
 async function load(){
  detachComposer();const serial=++seq;clearTimeout(interval);rows=[];opened=null
- $('title').textContent='对话';$('detail').hidden=true;$('inbox').hidden=false;$('history').replaceChildren()
+ title(null);closeMenu();scrollTo(0,0);$('detail').hidden=true;$('inbox').hidden=false;$('history').replaceChildren()
  $('notice').textContent='正在同步电脑…';$('list').replaceChildren()
  const project=$('projects').value
  let chat=false
@@ -132,6 +153,7 @@ async function view(m){
  media.onerror=()=>area.replaceChildren(el('p','无法读取或设备不支持此格式，可尝试保存'))
  if(video){media.controls=true;media.playsInline=true;media.autoplay=true}
  media.src='/media/'+m.id
+ $('fileSize').textContent=m.mime+'  ·  '+(m.size/1048576).toFixed(2)+' MB'
  area.replaceChildren(media);$('download').href='/save/'+m.id;shell.hidden=false
 }
 function tool(label,body){
@@ -163,6 +185,16 @@ function append(v){
   if(v.text)markdown(e,v.text)
   if(v.questions)e.append(tool('交互记录',JSON.stringify(v.questions,null,2)))
   if(v.time)e.append(el('time',when(v.time)))
+  if(v.kind==='agentMessage'&&v.text){
+   const copy=el('button',null,'copy')
+   copy.setAttribute('aria-label','复制回复');copy.append(icon('copy'))
+   copy.onclick=async()=>{
+    try{await navigator.clipboard.writeText(v.text);copy.replaceChildren(icon('check'))}
+    catch{const range=document.createRange();range.selectNodeContents(e);const s=getSelection();s.removeAllRanges();s.addRange(range)}
+    setTimeout(()=>copy.replaceChildren(icon('copy')),1700)
+   }
+   e.append(copy)
+  }
  }else if(v.kind==='fileChange'){
   e=el('section')
   for(const f of v.changes||[]){
@@ -170,6 +202,15 @@ function append(v){
     const summary=d.firstChild
     summary.prepend(el('span','+'+lines.filter(s=>/^\+(?!\+\+)/.test(s)).length+' ','plus'),el('span','−'+lines.filter(s=>/^-(?!--)/.test(s)).length+'  ','minus'))
     e.append(d)
+  }
+  if(e.childElementCount){
+   const changes=e
+   const group=button('已更改 '+e.childElementCount+' 个文件','folder',()=>{
+    const panel=menu(group.textContent,'sheet'),files=changes.cloneNode(true)
+    for(const d of files.querySelectorAll('details'))d.open=true
+    panel.append(files,button('完成',null,closeMenu,'done'))
+   },'changes')
+   e=group
   }
  }else{
   const name=[v.server||labels[v.kind]||v.kind,v.label||v.model||v.action?.query].filter(Boolean).join(' · ')
@@ -186,7 +227,7 @@ function append(v){
 }
 async function openThread(row){
  detachComposer();const serial=++seq;opened=row;clearTimeout(interval);lazy.disconnect()
- $('inbox').hidden=true;$('detail').hidden=false;$('title').textContent=row.title||'对话'
+ title(row);closeMenu();$('inbox').hidden=true;$('detail').hidden=false;$('title').textContent=row.title||'对话'
  const history=$('history')
  history.replaceChildren();$('state').textContent='正在读取…';scrollTo(0,0)
  latest=0;lastSettings={};seen.clear();turn=''
@@ -194,7 +235,7 @@ async function openThread(row){
  if(!row.cloud&&!row.archived)compose(row,serial)
  if(row.fresh){
   $('state').textContent=''
-  history.append(el('div','想让 Codex 做什么？','greeting'),el('p','选择电脑上的项目，发送第一条消息后创建会话。','meta'))
+  $('bottom').hidden=true
   return
  }
  const markers=[]
@@ -230,7 +271,7 @@ async function openThread(row){
   }while(serial===seq)
   if(serial!==seq)return
   $('state').textContent=markers.length?(fromLog?'已读取本地记录 · 等待索引同步':'已读取保存的内容'):'暂时没有可读取的消息'
-  if(follow)scrollTo(0,document.body.scrollHeight)
+  if(follow)scrollTo(0,document.body.scrollHeight);jump()
  }
  async function poll(){
   if(serial!==seq)return
@@ -256,17 +297,68 @@ async function openThread(row){
 }
 $('dismiss').onclick=()=>{$('viewer').hidden=true;$('viewer').querySelector('section').replaceChildren()}
 window.boxBack=()=>{
+ if(menuBack())return true
+ if(!opened&&!$('query').hidden){search();return true}
  if(!$('viewer').hidden){$('dismiss').click();return true}
  if(opened){load();return true}
  return false
 }
 $('back').onclick=()=>{if(!window.boxBack())location.href='/close'}
 $('bottom').onclick=()=>scrollTo({top:document.body.scrollHeight,behavior:'smooth'})
-$('refresh').onclick=()=>opened?openThread(opened):load()
-$('search').oninput=draw;$('projects').onchange=draw
-for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{
- filter=b.dataset.filter;document.querySelector('nav .on').classList.remove('on');b.classList.add('on');$('projects').value='';draw()
+function search(){
+ if(opened)load()
+ $('query').hidden=!$('query').hidden
+ if(!$('query').hidden)$('search').focus()
+ else{$('search').value='';draw()}
 }
+$('find').onclick=search
+$('search').oninput=draw
+$('more').onclick=()=>{
+ const p=menu('','top')
+ p.append(item('刷新',()=>opened?openThread(opened):load(),'reload'),item('新建会话',()=>fresh(),'edit'))
+ if(!opened){
+  const archive=filter==='archive'
+  p.append(item(archive?'全部对话':'已归档',()=>select(archive?'all':'archive'),'archive'))
+  p.append(item('筛选项目',()=>{
+   const sub=menu('筛选项目','top')
+   for(const o of $('projects').options)sub.append(item(o.text,()=>{$('projects').value=o.value;draw()},'folder',o.selected))
+  },'folder'))
+ }
+}
+function select(kind){
+ filter=kind
+ for(const b of document.querySelectorAll('nav button')){
+  b.classList.toggle('on',kind===b.dataset.filter)
+  if(b.dataset.filter==='archive')b.hidden=kind!=='archive'
+ }
+ $('chat').classList.toggle('current',kind==='cloud')
+ $('grid').classList.toggle('current',kind!=='cloud')
+ $('projects').value=''
+ if(opened)load();else draw()
+}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>select(b.dataset.filter)
+$('chat').onclick=()=>select('cloud')
+$('grid').onclick=()=>select('all')
+$('heading').onclick=()=>{if(opened?.project){$('projects').value=opened.project;load()}else if(opened)load()}
+function fresh(project,choice=false){
+ openThread({id:'',title:'新建会话',fresh:true,project})
+ if(choice)environment()
+ else $('input').focus()
+}
+$('pick').onclick=()=>fresh('',true)
+$('prompt').onclick=()=>fresh()
+let voiceTarget
+function speech(){
+ if(!opened)openThread({id:'',title:'新建会话',fresh:true})
+ voiceTarget=seq
+ location.href='/dictate'
+}
+$('speak').onclick=$('dictate').onclick=speech
+function jump(){
+ $('bottom').hidden=!opened||opened.fresh||innerHeight+scrollY>=document.documentElement.scrollHeight-125
+}
+addEventListener('scroll',jump,{passive:true})
+new ResizeObserver(jump).observe($('detail'))
 
 let channel,serialNumber=0,composerClock
 const pending=new Map(),drafts=new Map(),selections=new Map()
@@ -274,7 +366,12 @@ window.addEventListener('message',e=>{
  if(e.data!=='codex-control'||!e.ports?.length||channel)return
  channel=e.ports[0]
  channel.onmessage=event=>{
-  const {serial,value}=JSON.parse(event.data)
+  const {serial,value,dictation}=JSON.parse(event.data)
+  if(dictation&&seq===voiceTarget&&opened&&!$('compose').hidden&&!$('input').readOnly){
+   const input=$('input')
+   input.setRangeText(dictation,input.selectionStart,input.selectionEnd,'end')
+   input.dispatchEvent(new Event('input'));voiceTarget=null;return
+  }
   pending.get(serial)?.(value)
  }
 })
@@ -295,9 +392,9 @@ function detachComposer(){
  $('send').onclick=null
  $('detail').style.paddingBottom=''
 }
-$('create').onclick=()=>openThread({id:'',title:'新建会话',fresh:true})
+$('create').onclick=()=>fresh()
 new ResizeObserver(()=>{
- const height=$('compose').offsetHeight
+ const height=$('compose').offsetHeight+$('dock').offsetHeight
  $('detail').style.paddingBottom=height+64+'px'
  $('bottom').style.bottom=height+12+'px'
 }).observe($('compose'))
@@ -309,13 +406,13 @@ function compose(row,serial){
  const follow=el('div',null,'liveText')
  $('state').before(follow)
  document.querySelectorAll('.liveText').forEach(e=>{if(e!==follow)e.remove()})
- $('create').hidden=true;$('compose').hidden=false
+ $('compose').hidden=false
  work.replaceChildren(new Option('新工作目录',''))
  const projects=new Set()
  for(const r of rows){
   if(!r.project||r.cloud||r.archived||projects.has(r.project))continue
   projects.add(r.project);work.add(new Option(r.project,r.id))
-  if(r.project===$('projects').value)work.value=r.id
+  if(row.fresh&&r.project===(row.project||$('projects').value))work.value=r.id
  }
  $('rootLabel').hidden=!row.fresh
  policy.value=saved?.permission||'read-only';input.value=drafts.get(row.id)||''
@@ -330,16 +427,19 @@ function compose(row,serial){
  function remember(){
   selections.set(row.id,{model:models.value,effort:level.value,permission:policy.value})
  }
- models.onchange=()=>{choices();remember()}
- policy.onchange=level.onchange=remember
+ models.onchange=()=>{choices();remember();paint()}
+ policy.onchange=level.onchange=()=>{remember();paint()}
+ work.onchange=paint
  function paint(){
   send.disabled=occupied||!ready||submitting||(!running&&!input.value.trim())
-  send.textContent=running?'■':'↑';send.setAttribute('aria-label',running?'停止生成':'发送')
-  for(const v of [work,models,level,policy])v.disabled=running||submitting||!ready
+  send.setAttribute('aria-label',running?'停止生成':'发送')
+  for(const v of [models,level,policy])v.disabled=running||submitting||!ready
+  work.disabled=running||submitting
   input.readOnly=submitting
+  paintComposer(running)
   input.style.height='auto';input.style.height=Math.min(116,input.scrollHeight)+'px'
  }
- input.oninput=paint
+ input.onfocus=paint;input.onblur=()=>{setTimeout(()=>{if(seq===serial)paint()},150)};input.oninput=paint
  input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&!running){e.preventDefault();send.click()}}
  paint()
  function show(d){
@@ -362,7 +462,7 @@ function compose(row,serial){
     input.value='';drafts.delete(row.id);sent=''
     if(row.fresh){
      remember();selections.set(d.id,selections.get(''));selections.delete('')
-     openThread({id:d.id,title,waitUntil:Date.now()+30000});return
+     openThread({id:d.id,title,project:work.value?work.selectedOptions[0].text:'',waitUntil:Date.now()+30000});return
     }
    }
   }

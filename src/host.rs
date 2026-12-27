@@ -35,10 +35,8 @@ pub fn action(shield: &mut Option<Shield>, name: &str, display_allowed: bool) ->
             return Ok(json!({"accepted":true,"displayMode":name}));
         }
     }
-    if matches!(
-        name,
-        "displayOff" | "privacyScreen" | "normal" | "lock" | "shutdown"
-    ) && let Some(mut old) = shield.take()
+    if matches!(name, "displayOff" | "privacyScreen" | "normal" | "shutdown")
+        && let Some(mut old) = shield.take()
         && old.running()
     {
         ensure!(old.restore(), "已请求恢复，显示器未确认。请检查屏幕电源");
@@ -47,7 +45,6 @@ pub fn action(shield: &mut Option<Shield>, name: &str, display_allowed: bool) ->
         "displayOff" | "privacyScreen" => *shield = Some(Shield::open(name == "displayOff")?),
         "normal" => {}
         "lock" => {
-            *shield = None;
             ensure!(
                 unsafe { windows_sys::Win32::System::Shutdown::LockWorkStation() } != 0,
                 "锁定失败"
@@ -78,4 +75,25 @@ pub fn computer_name() -> String {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "Windows PC".into())
+}
+
+// One fixed, signed installation only. No path, URI, argument or script from the phone.
+pub fn launch_uu() -> bool {
+    let Some(dir) = std::env::var_os("SystemRoot") else {
+        return false;
+    };
+    let ps = std::path::PathBuf::from(dir).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    Command::new(ps).creation_flags(0x08000000).args(["-NoProfile","-NonInteractive","-Command",r#"
+$ErrorActionPreference='Stop'
+foreach($root in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'){
+  $p=Get-ItemProperty -LiteralPath "$root\GameViewer" -ErrorAction SilentlyContinue
+  if(!$p.DisplayIcon){continue}
+  $path=($p.DisplayIcon -replace ',\s*-?\d+$','').Trim('"')
+  if($path -notmatch '^[a-z]:\\.*\\GameViewer\.exe$' -or !(Test-Path -LiteralPath $path -PathType Leaf)){continue}
+  $sig=Get-AuthenticodeSignature -LiteralPath $path
+  if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'NetEase (Hangzhou) Network Co., Ltd'){continue}
+  Start-Process -FilePath $path -WorkingDirectory (Split-Path -LiteralPath $path) -WindowStyle Normal
+  exit 0
+}
+exit 1"#]).status().is_ok_and(|status|status.success())
 }

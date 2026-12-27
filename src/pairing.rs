@@ -19,6 +19,10 @@ pub struct Pair {
     pub control: bool,
     #[serde(default)]
     pub clipboard: bool,
+    #[serde(default)]
+    pub reading: bool,
+    #[serde(default)]
+    pub agent: bool,
 }
 pub(crate) fn protect(bytes: &[u8], seal: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {

@@ -51,8 +51,10 @@ public final class Options {
         if(!(context instanceof Activity))return;
         Activity a=(Activity)context;
         button(panel,Remote.playing()?"恢复电脑声音":"仅控制端播放声音",v->Remote.audio(a,(TextView)v));
+        button(panel,"电脑快捷键",v->RemoteIme.shortcuts((View)pane));
+        if(a.getSharedPreferences("appearance",0).getBoolean("developerMode",false))
         button(panel,"同步剪贴板",v->new Sheet.Builder(a).setTitle("系统剪贴板")
-            .setMessage("电脑设置中开启同步后，文字双向同步，图片可发往电脑。切换应用复制后，请回到控制画面。")
+            .setMessage("电脑开发者功能中开启同步后，文字双向同步，图片可发往电脑。切换应用复制后，请回到控制画面。")
             .setPositiveButton("发送到电脑",(d,i)->ClipboardSync.manual(a,pane,false))
             .setNeutralButton("取回电脑文字",(d,i)->ClipboardSync.manual(a,pane,true))
             .setNegativeButton("取消",null).show());
